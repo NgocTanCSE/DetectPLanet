@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import EncryptedStorage from 'react-native-encrypted-storage';
 import { DEFAULT_ADMIN_TOKEN, DEFAULT_API_BASE, STORAGE_KEYS } from '../config';
 

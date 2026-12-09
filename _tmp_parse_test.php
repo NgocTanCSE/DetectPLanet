@@ -1,4 +1,9 @@
 <?php
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 $html = file_get_contents(__DIR__ . '/api/tests/fixtures/ppd/article-tay-ninh.html');
 $doc = new DOMDocument();
 libxml_use_internal_errors(true);

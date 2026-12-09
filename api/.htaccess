@@ -1,3 +1,6 @@
+# Copyright 2026 Lê Ngọc Tân
+# SPDX-License-Identifier: Apache-2.0
+
 # Route clean URLs (/home, /scan/session, ...) to the single API router.
 # Drop this file in the same dir as index.php on an Apache server.
 

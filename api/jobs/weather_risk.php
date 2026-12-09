@@ -1,4 +1,9 @@
 <?php
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan AI — Job: sinh cảnh báo nguy cơ bệnh theo thời tiết (GĐ2).
  *

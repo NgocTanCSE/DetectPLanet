@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

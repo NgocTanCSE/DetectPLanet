@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan Admin — design tokens.
  * Dùng cùng palette với app người dùng nhưng mật độ dày hơn cho bảng/biểu mẫu.

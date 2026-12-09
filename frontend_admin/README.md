@@ -271,6 +271,11 @@ Xem chi tiết: `api/controllers/` + `api/middleware/admin.php`
 - **1.1.0** (23/10/2026): Thêm `scripts/validate.js` (78 module+export checks), `useReduceMotion()` hook trong `utils/motion.js` (tôn trọng AccessibilityInfo), spring scale animation trên Button/IconButton. Update README cấu trúc.
 - **1.0.0** (23/10/2026): Scaffold RN CLI, 12 màn hình, Drawer nav, Animated transition, EncryptedStorage config, react-native-config build-time, APK release 21MB x86_64.
 
+## Giấy phép
+
+Phát hành theo **Apache License 2.0** — xem [`../LICENSE`](../LICENSE).
+Copyright 2026 Lê Ngọc Tân.
+
 ## Liên quan
 
 - App người dùng: `../frontend/` (React Native CLI, 4 tab)

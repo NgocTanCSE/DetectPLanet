@@ -1,4 +1,9 @@
 <?php
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan AI — Chat controller.
  * POST   /chat           → AI reply (persists the exchange per user)

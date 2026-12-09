@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan AI — 34 đơn vị hành chính cấp tỉnh (sau sáp nhập 12/6/2025).
  * Người dùng chọn tỉnh để nhận cảnh báo dịch bệnh theo khu vực.

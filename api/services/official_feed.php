@@ -1,4 +1,9 @@
 <?php
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan AI — Đọc tin từ website Cục Trồng trọt & BVTV (GĐ3).
  *

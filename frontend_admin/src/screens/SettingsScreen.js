@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { api, getAdminToken, getApiBase, saveConfig } from '../api/client';

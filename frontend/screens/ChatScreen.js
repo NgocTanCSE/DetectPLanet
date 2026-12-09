@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * ChatScreen — AI chat for plant disease Q&A (Minimalist Redesign)
  *

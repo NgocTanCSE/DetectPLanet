@@ -122,3 +122,37 @@ API lắng nghe trên cổng 887. AI inference được offload sang Cloudflare 
 - Gỡ khóa nút "Phân tích ngay" do heuristic chất lượng ảnh
 - Xóa file debug-*.js, file E2E, ảnh chụp màn hình, design.md cũ, build artifact
 - Kiểm tra an toàn: `npm run validate` pass 19/19 modules, 14/14 render tests
+
+## Giấy phép (License)
+
+Dự án phát hành theo **Apache License 2.0**. Xem toàn văn tại [`LICENSE`](LICENSE).
+
+Mọi file mã nguồn (`.js`, `.php`, `.kt`, `.sql`, `.xml`, `.gradle`, shell script, cấu hình Docker/nginx)
+đều mang header ngắn gọn:
+
+```
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+```
+
+File bên thứ ba (`api/tests/fixtures/ppd/*.html`, `rn_edit_text_material.xml`, Gradle wrapper)
+giữ nguyên bản quyền gốc của chúng.
+
+```
+Copyright 2026 Lê Ngọc Tân
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+

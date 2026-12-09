@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
 
 const config = {

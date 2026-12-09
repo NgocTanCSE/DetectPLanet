@@ -1,4 +1,9 @@
 <?php
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * AgriScan AI — API entry point (single router).
  * Delegates to api/router.php for controller dispatch.

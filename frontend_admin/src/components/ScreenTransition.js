@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, Platform } from 'react-native';
 import { MOTION, useReduceMotion } from '../utils/motion';

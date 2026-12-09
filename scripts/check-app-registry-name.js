@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+/*
+ * Copyright 2026 Lê Ngọc Tân
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * Guard: the AppRegistry component name registered from JS must match the name
  * the native host asks for, otherwise the app crashes at startup with
