@@ -1,0 +1,21 @@
+# ML dependencies for DetectPLanet model training / evaluation.
+# Colab already ships torch/torchvision; these versions are intentionally loose
+# so the notebook works on the current Colab image as well as a local venv.
+
+torch>=2.2
+torchvision>=0.17
+timm>=1.0
+numpy>=1.26
+pandas>=2.2
+scipy>=1.14
+scikit-learn>=1.4
+pillow>=10.0
+imagehash>=4.3
+pyyaml>=6.0
+tqdm>=4.66
+matplotlib>=3.8
+onnx>=1.16
+onnxruntime>=1.18
+# Used by ml/scripts/download_hf.py (public datasets, no login/token required)
+datasets>=2.19
+huggingface_hub>=0.23

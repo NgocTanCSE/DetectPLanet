@@ -66,3 +66,17 @@ workers/ai-worker/.wrangler/
 /frontend_admin/android/app/build/
 /frontend_admin/android/.cxx/
 /frontend_admin/android/local.properties
+
+# ML training data / artifacts (see ml/README.md)
+ml/data/raw/
+ml/data/interim/
+ml/data/processed/
+ml/data/manifests/*
+!ml/data/manifests/.gitkeep
+ml/data/splits/*
+!ml/data/splits/.gitkeep
+ml/outputs/*
+!ml/outputs/.gitkeep
+ml/.venv/
+__pycache__/
+*.pyc

@@ -1,0 +1,155 @@
+# DetectPLanet — cấu hình dữ liệu / huấn luyện cho Phase 1 (cây lúa).
+#
+# Chạy trên Colab:
+#   export DATA_ROOT=/content/drive/MyDrive/agriscan_data
+#
+# Cấu trúc thư mục dữ liệu mong đợi:
+#   $DATA_ROOT/rice_leaf/<ClassFolder>/<image files>          # bộ gốc 5.932 ảnh (giữ tên nhóm chụp)
+#   $DATA_ROOT/paddy_doctor/<class>/<image files>             # tải từ HF, có healthy
+#   $DATA_ROOT/vn_rice_extra/<class>/<image files>            # tuỳ chọn, tải từ HF
+#   $DATA_ROOT/rice_leaf_hf/<class>/<image files>             # tuỳ chọn nếu không có bộ gốc local
+#   $DATA_ROOT/vn_external/<01|02|03|04>/<image files>        # CHỈ DÙNG ĐỂ TEST (74 ảnh)
+#
+# Không cần tài khoản Kaggle/HuggingFace để tải các dataset public bằng
+# `ml/scripts/download_hf.py` (trừ gated dataset, các dataset ở đây đều public).
+
+project:
+  name: detectplanet
+  seed: 0
+  crop: rice
+
+# Thứ tự lớp cố định cho model / checkpoint / ONNX.
+# "healthy" cần ảnh train thật (Paddy Doctor normal hoặc vn_rice_extra healthy).
+classes:
+  - bacterial_blight
+  - blast
+  - brown_spot
+  - tungro
+  - healthy
+
+sources:
+  # Bộ gốc Rice Leaf Disease Images (5.932 ảnh, 4 bệnh) — copy từ benh_lua.zip
+  # local (không cần Kaggle account). Giữ tên file gốc như BLAST1_001.jpg để
+  # split grouped theo nhóm chụp có ý nghĩa.
+  rice_leaf:
+    enabled: true
+    root: "${DATA_ROOT}/rice_leaf"
+    source: rice_leaf
+    crop: rice
+    group_from: filename_prefix
+    external: false
+    class_map:
+      Bacterialblight: bacterial_blight
+      Blast: blast
+      Brownspot: brown_spot
+      Tungro: tungro
+
+  # Paddy Doctor (public trên HF: anthony2261/paddy-disease-classification).
+  # Chứa lớp normal -> healthy + đa dạng ruộng ngoài miền.
+  # group_from: none vì bản parquet không có mã vườn/nhóm chụp gốc.
+  paddy_doctor:
+    enabled: true
+    optional: true
+    root: "${DATA_ROOT}/paddy_doctor"
+    source: paddy_doctor
+    crop: rice
+    group_from: none
+    external: false
+    class_map:
+      bacterial_blight: bacterial_blight
+      bacterial_leaf_blight: bacterial_blight
+      Bacterial leaf blight: bacterial_blight
+      blast: blast
+      Blast: blast
+      brown_spot: brown_spot
+      Brown spot: brown_spot
+      tungro: tungro
+      Tungro: tungro
+      healthy: healthy
+      Healthy: healthy
+      normal: healthy
+      Normal: healthy
+
+  # Bộ Việt Nam mở rộng (public trên HF: minhhungg/rice-disease-dataset).
+  # Tuỳ chọn — nặng khoảng 1,4 GB khi chỉ tải split diseases + healthy.
+  # Tải bằng: download_hf.py --datasets vn_rice_extra
+  vn_rice_extra:
+    enabled: true
+    optional: true
+    root: "${DATA_ROOT}/vn_rice_extra"
+    source: vn_rice_extra
+    crop: rice
+    group_from: none
+    external: false
+    class_map:
+      bacterial_blight: bacterial_blight
+      blast: blast
+      brown_spot: brown_spot
+      tungro: tungro
+      healthy: healthy
+
+  # Phương án all-HF cho bộ 5.932 ảnh: Project-AgML/rice_leaf_disease_classification_india.
+  # CẢNH BÁO: parquet của HF không giữ tên file nhóm chụp gốc; nếu dùng nguồn này
+  # nhóm sẽ là từng ảnh (group_from: none) -> grouped split lạc quan hơn thực tế.
+  # Chỉ bật nếu bạn không thể upload benh_lua.zip local; nên tắt `rice_leaf` khi bật.
+  rice_leaf_hf:
+    enabled: false
+    optional: true
+    root: "${DATA_ROOT}/rice_leaf_hf"
+    source: rice_leaf_hf
+    crop: rice
+    group_from: none
+    external: false
+    class_map:
+      bacterial_blight: bacterial_blight
+      blast: blast
+      brown_spot: brown_spot
+      tungro: tungro
+
+  # 53 ảnh bệnh + 21 ảnh khoẻ Việt Nam: KHÓA CỨNG làm external test.
+  # Không bao giờ đưa source này vào train/val.
+  vn_external:
+    enabled: true
+    optional: true
+    root: "${DATA_ROOT}/vn_external"
+    source: vn_external
+    crop: rice
+    group_from: folder
+    external: true
+    class_map:
+      "01": brown_spot
+      "02": blast
+      "03": bacterial_blight
+      "04": healthy
+
+splits:
+  test_size: 0.2
+  val_size: 0.15
+  seed: 0
+  group_key: group_id
+  max_seed_tries: 200
+
+model:
+  default_arch: vit_small_patch14_dinov2.lvd142m
+  default_mode: linear_probe
+  image_size: 224
+  # Ứng viên khác:
+  #   convnext_tiny.fb_in22k_ft_in1k   (finetune, mạnh hơn, cần GPU)
+  #   efficientnet_b0.ra_in1k          (nhẹ)
+  #   mobilenetv3_large_100.ra_in1k    (nhẹ nhất cho CPU/edge)
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+
+training:
+  epochs: 30
+  batch_size: 32
+  lr: 0.001
+  backbone_lr: 0.00002
+  weight_decay: 0.0001
+  label_smoothing: 0.05
+  num_workers: 2
+  min_selective_accuracy: 0.90
+
+evaluation:
+  ece_bins: 15
+  bootstrap: 1000
