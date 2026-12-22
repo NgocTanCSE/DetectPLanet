@@ -10,9 +10,10 @@ Cloudflare để so sánh.
 - Colab chỉ cần **tài khoản Google** (miễn phí, không cần thẻ thanh toán).
 - Các dataset HF dùng trong script đều **public, không gated** → không cần đăng
   nhập HF, không cần token.
-- Bộ 5.932 ảnh gốc và 74 ảnh test Việt Nam đã có sẵn trên máy bạn trong
-  `AgriScanLab/.research_data/` (`benh_lua.zip`, `dsvn_dl.zip`) → chỉ cần upload
-  lên Google Drive một lần, không cần Kaggle.
+- Bộ 5.932 ảnh gốc và 74 ảnh test Việt Nam đã có sẵn trên máy bạn. Mình đã copy sẵn bản
+  làm việc vào `DetectPLanet/ml/data/raw/` (`benh_lua.zip`, `dsvn_dl.zip`, đã gitignore),
+  bản gốc vẫn giữ ở `AgriScanLab/.research_data/`. Chỉ cần upload 2 zip lên Google Drive
+  một lần, không cần Kaggle.
 - Pretrained model DINOv2/ConvNeXt được `timm` tải tự động từ HF public, không
   cần token.
 
@@ -34,9 +35,10 @@ Cloudflare để so sánh.
 
 ### Cách khuyến nghị (giữ group chụp gốc + có healthy)
 
-1. Upload 2 file này từ máy lên Google Drive (MyDrive):
-   - `/home/ngoctan/Downloads/AgriScanLab/.research_data/benh_lua.zip`
-   - `/home/ngoctan/Downloads/AgriScanLab/.research_data/dsvn_dl.zip`
+1. Upload 2 file này từ máy lên Google Drive (MyDrive) — bản copy đã nằm ở
+   `DetectPLanet/ml/data/raw/` (gitignored), bản gốc ở `AgriScanLab/.research_data/`:
+   - `DetectPLanet/ml/data/raw/benh_lua.zip`
+   - `DetectPLanet/ml/data/raw/dsvn_dl.zip`
 2. Trên Colab, notebook sẽ giải nén đúng layout:
 
 ```text
