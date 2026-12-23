@@ -1,0 +1,189 @@
+{
+  "checkpoint": "ml/outputs/runs/convnext_tiny_ft/best.pt",
+  "split_json": "ml/data/splits/external.json",
+  "key": "test",
+  "n": 69,
+  "classes": [
+    "bacterial_blight",
+    "blast",
+    "brown_spot",
+    "tungro",
+    "healthy"
+  ],
+  "temperature": 0.5152277665706665,
+  "threshold": 0.5,
+  "metrics": {
+    "n": 69,
+    "accuracy": 0.7101449275362319,
+    "balanced_accuracy": 0.5645614035087719,
+    "macro_f1": 0.5743889453363138,
+    "confusion_matrix": [
+      [
+        14,
+        2,
+        3,
+        1,
+        0
+      ],
+      [
+        1,
+        12,
+        2,
+        0,
+        3
+      ],
+      [
+        1,
+        1,
+        8,
+        1,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        1,
+        15
+      ]
+    ],
+    "per_class": {
+      "bacterial_blight": {
+        "precision": 0.8235294117647058,
+        "recall": 0.7,
+        "f1-score": 0.7567567567567568,
+        "support": 20.0
+      },
+      "blast": {
+        "precision": 0.7058823529411765,
+        "recall": 0.6666666666666666,
+        "f1-score": 0.6857142857142857,
+        "support": 18.0
+      },
+      "brown_spot": {
+        "precision": 0.6153846153846154,
+        "recall": 0.6666666666666666,
+        "f1-score": 0.64,
+        "support": 12.0
+      },
+      "tungro": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 0.0
+      },
+      "healthy": {
+        "precision": 0.7894736842105263,
+        "recall": 0.7894736842105263,
+        "f1-score": 0.7894736842105263,
+        "support": 19.0
+      },
+      "accuracy": 0.7101449275362319,
+      "macro avg": {
+        "precision": 0.5868540128602048,
+        "recall": 0.5645614035087719,
+        "f1-score": 0.5743889453363138,
+        "support": 69.0
+      },
+      "weighted avg": {
+        "precision": 0.7472621155485605,
+        "recall": 0.7101449275362319,
+        "f1-score": 0.7269274243187287,
+        "support": 69.0
+      }
+    }
+  },
+  "ece_before": 0.0962650185480004,
+  "ece_after": 0.21244837525593635,
+  "selective": {
+    "threshold": 0.5,
+    "n": 69,
+    "n_selected": 66,
+    "n_abstain": 3,
+    "coverage": 0.9565217391304348,
+    "abstain_rate": 0.04347826086956519,
+    "selective_accuracy": 0.7272727272727273
+  },
+  "abstain_counts": {
+    "total": 69,
+    "abstain": 3
+  },
+  "files": [
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/10_domnau01.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/SACH-DAO-ON-4-1024x576 (1).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/anh19.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/download.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/images (5).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/images (6).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/lua-dom-nau-1-30.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/lua-dom-nau-5-30 (1).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/rt1mcle2csof4cgs5cdeo5oipozg_benh-dom-nau-tren-lua.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/z7082946056894_f4a35b3d8e81424cf0ebd4c79ef00f51.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/z7082946739648_b54a67276b49654a0a87b06e4935ccfa.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/01/z7082951727375_74521df36eb940bbb9cc7772ada6b34d.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/1.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/1434393177-actszi_danviet_vn.jpeg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/2.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/3.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/Bệnh đạo ôn lá,,.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/Screen-Shot-2021-09-24-at-10.31.01-800x319.png",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/cach-khac-phuc-benh-dao-on-tren-lua-606x400.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/chaylalua2.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/dao-on-tren-lua.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/dao_on_la_lua.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/image (1).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/image.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/images (1).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/images (2).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/images (3).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/images (4).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/images.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/02/uploaded-xuanhoangbna-2019_03_04-_bna_dao_on_lam_hai_lua_anh_quang_an4854941_432019.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/11.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/1240.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/22.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/27.png",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/33.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/44.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/ChayBiaLa-01.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/Giot_dich_VK_tren_la.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/benh-chay-bia-la-lua-(1).webp",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/chay-la-bia.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/chaybiala.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/chaybialalua-510.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/chu-dong-phong-tri-benh-chay-bia-la-lua-151202_20200214_999.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/hinh-3.webp",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/images.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/leaf-scald.webp",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/nuybmk08eg5n92cvprkax30ont1u_benh-bac-la-lua_(1).webp",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/ruong-bi-chay-la-lua.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/unnamed.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/03/untitled-1-143929_794.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/10_caylua04.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/10_lalua02.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/1724900179734_a1.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/2018-07-23-16-50-14.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/222.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/27072008142252.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/333.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/Rice-plant-leaf-275421-pixahive.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/b77c990e633dac0ff65890b0db32f237_L.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/benh vang lá chin som.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/dataset-card.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/h2-063838_233.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (15).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (28).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (34).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (62).jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/ps_trang_3_15324306082024.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/thancaylua-7143.jpg",
+    "/content/drive/MyDrive/agriscan_data/vn_external/04/unnamed.jpg"
+  ]
+}

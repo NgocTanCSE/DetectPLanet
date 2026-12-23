@@ -1,0 +1,70 @@
+path,true_label,pred_label,confidence,abstain,top2_label,top2_confidence
+/content/drive/MyDrive/agriscan_data/vn_external/01/10_domnau01.jpg,brown_spot,brown_spot,0.994901,0,blast,0.002668
+/content/drive/MyDrive/agriscan_data/vn_external/01/SACH-DAO-ON-4-1024x576 (1).jpg,brown_spot,brown_spot,0.726371,0,blast,0.229879
+/content/drive/MyDrive/agriscan_data/vn_external/01/anh19.jpg,brown_spot,blast,0.982916,0,brown_spot,0.010624
+/content/drive/MyDrive/agriscan_data/vn_external/01/download.jpg,brown_spot,brown_spot,0.997790,0,tungro,0.001032
+/content/drive/MyDrive/agriscan_data/vn_external/01/images (5).jpg,brown_spot,brown_spot,0.972678,0,bacterial_blight,0.021898
+/content/drive/MyDrive/agriscan_data/vn_external/01/images (6).jpg,brown_spot,healthy,0.524417,0,brown_spot,0.350886
+/content/drive/MyDrive/agriscan_data/vn_external/01/lua-dom-nau-1-30.jpg,brown_spot,brown_spot,0.370496,1,bacterial_blight,0.292063
+/content/drive/MyDrive/agriscan_data/vn_external/01/lua-dom-nau-5-30 (1).jpg,brown_spot,tungro,0.992474,0,bacterial_blight,0.005251
+/content/drive/MyDrive/agriscan_data/vn_external/01/rt1mcle2csof4cgs5cdeo5oipozg_benh-dom-nau-tren-lua.jpg,brown_spot,bacterial_blight,0.609157,0,brown_spot,0.131117
+/content/drive/MyDrive/agriscan_data/vn_external/01/z7082946056894_f4a35b3d8e81424cf0ebd4c79ef00f51.jpg,brown_spot,brown_spot,0.998727,0,bacterial_blight,0.000459
+/content/drive/MyDrive/agriscan_data/vn_external/01/z7082946739648_b54a67276b49654a0a87b06e4935ccfa.jpg,brown_spot,brown_spot,0.997227,0,tungro,0.001366
+/content/drive/MyDrive/agriscan_data/vn_external/01/z7082951727375_74521df36eb940bbb9cc7772ada6b34d.jpg,brown_spot,brown_spot,0.981892,0,bacterial_blight,0.014336
+/content/drive/MyDrive/agriscan_data/vn_external/02/1.jpg,blast,blast,0.999000,0,bacterial_blight,0.000343
+/content/drive/MyDrive/agriscan_data/vn_external/02/1434393177-actszi_danviet_vn.jpeg,blast,blast,0.997692,0,healthy,0.000965
+/content/drive/MyDrive/agriscan_data/vn_external/02/2.jpg,blast,blast,0.998745,0,tungro,0.000467
+/content/drive/MyDrive/agriscan_data/vn_external/02/3.jpg,blast,blast,0.999544,0,healthy,0.000203
+"/content/drive/MyDrive/agriscan_data/vn_external/02/Bệnh đạo ôn lá,,.jpg",blast,blast,0.999781,0,tungro,0.000096
+/content/drive/MyDrive/agriscan_data/vn_external/02/Screen-Shot-2021-09-24-at-10.31.01-800x319.png,blast,brown_spot,0.794606,0,blast,0.159413
+/content/drive/MyDrive/agriscan_data/vn_external/02/cach-khac-phuc-benh-dao-on-tren-lua-606x400.jpg,blast,brown_spot,0.967502,0,blast,0.025919
+/content/drive/MyDrive/agriscan_data/vn_external/02/chaylalua2.jpg,blast,blast,0.997512,0,tungro,0.001355
+/content/drive/MyDrive/agriscan_data/vn_external/02/dao-on-tren-lua.jpg,blast,blast,0.620348,0,brown_spot,0.233726
+/content/drive/MyDrive/agriscan_data/vn_external/02/dao_on_la_lua.jpg,blast,blast,0.999641,0,tungro,0.000167
+/content/drive/MyDrive/agriscan_data/vn_external/02/image (1).jpg,blast,healthy,0.777945,0,tungro,0.113079
+/content/drive/MyDrive/agriscan_data/vn_external/02/image.jpg,blast,healthy,0.797804,0,tungro,0.112023
+/content/drive/MyDrive/agriscan_data/vn_external/02/images (1).jpg,blast,blast,0.985372,0,brown_spot,0.007556
+/content/drive/MyDrive/agriscan_data/vn_external/02/images (2).jpg,blast,blast,0.917273,0,bacterial_blight,0.079095
+/content/drive/MyDrive/agriscan_data/vn_external/02/images (3).jpg,blast,bacterial_blight,0.764976,0,blast,0.205926
+/content/drive/MyDrive/agriscan_data/vn_external/02/images (4).jpg,blast,blast,0.999740,0,tungro,0.000097
+/content/drive/MyDrive/agriscan_data/vn_external/02/images.jpg,blast,blast,0.999512,0,tungro,0.000280
+/content/drive/MyDrive/agriscan_data/vn_external/02/uploaded-xuanhoangbna-2019_03_04-_bna_dao_on_lam_hai_lua_anh_quang_an4854941_432019.jpg,blast,healthy,0.760782,0,tungro,0.163405
+/content/drive/MyDrive/agriscan_data/vn_external/03/11.jpg,bacterial_blight,bacterial_blight,0.826826,0,tungro,0.118376
+/content/drive/MyDrive/agriscan_data/vn_external/03/1240.jpg,bacterial_blight,bacterial_blight,0.958748,0,blast,0.034652
+/content/drive/MyDrive/agriscan_data/vn_external/03/22.jpg,bacterial_blight,bacterial_blight,0.991630,0,tungro,0.005742
+/content/drive/MyDrive/agriscan_data/vn_external/03/27.png,bacterial_blight,bacterial_blight,0.999047,0,tungro,0.000586
+/content/drive/MyDrive/agriscan_data/vn_external/03/33.jpg,bacterial_blight,bacterial_blight,0.960791,0,tungro,0.018609
+/content/drive/MyDrive/agriscan_data/vn_external/03/44.jpg,bacterial_blight,bacterial_blight,0.946881,0,blast,0.032209
+/content/drive/MyDrive/agriscan_data/vn_external/03/ChayBiaLa-01.jpg,bacterial_blight,bacterial_blight,0.993765,0,blast,0.005014
+/content/drive/MyDrive/agriscan_data/vn_external/03/Giot_dich_VK_tren_la.jpg,bacterial_blight,bacterial_blight,0.711349,0,healthy,0.200925
+/content/drive/MyDrive/agriscan_data/vn_external/03/benh-chay-bia-la-lua-(1).webp,bacterial_blight,blast,0.963169,0,bacterial_blight,0.032171
+/content/drive/MyDrive/agriscan_data/vn_external/03/chay-la-bia.jpg,bacterial_blight,brown_spot,0.380161,1,healthy,0.363083
+/content/drive/MyDrive/agriscan_data/vn_external/03/chaybiala.jpg,bacterial_blight,bacterial_blight,0.988886,0,blast,0.006950
+/content/drive/MyDrive/agriscan_data/vn_external/03/chaybialalua-510.jpg,bacterial_blight,bacterial_blight,0.510907,0,tungro,0.259332
+/content/drive/MyDrive/agriscan_data/vn_external/03/chu-dong-phong-tri-benh-chay-bia-la-lua-151202_20200214_999.jpg,bacterial_blight,brown_spot,0.515396,0,tungro,0.360558
+/content/drive/MyDrive/agriscan_data/vn_external/03/hinh-3.webp,bacterial_blight,tungro,0.780345,0,bacterial_blight,0.152380
+/content/drive/MyDrive/agriscan_data/vn_external/03/images.jpg,bacterial_blight,bacterial_blight,0.995553,0,blast,0.003555
+/content/drive/MyDrive/agriscan_data/vn_external/03/leaf-scald.webp,bacterial_blight,bacterial_blight,0.962573,0,blast,0.025591
+/content/drive/MyDrive/agriscan_data/vn_external/03/nuybmk08eg5n92cvprkax30ont1u_benh-bac-la-lua_(1).webp,bacterial_blight,bacterial_blight,0.761334,0,blast,0.216270
+/content/drive/MyDrive/agriscan_data/vn_external/03/ruong-bi-chay-la-lua.jpg,bacterial_blight,brown_spot,0.648274,0,blast,0.256100
+/content/drive/MyDrive/agriscan_data/vn_external/03/unnamed.jpg,bacterial_blight,blast,0.996718,0,bacterial_blight,0.001289
+/content/drive/MyDrive/agriscan_data/vn_external/03/untitled-1-143929_794.jpg,bacterial_blight,bacterial_blight,0.809335,0,brown_spot,0.158867
+/content/drive/MyDrive/agriscan_data/vn_external/04/10_caylua04.jpg,healthy,healthy,0.999335,0,tungro,0.000380
+/content/drive/MyDrive/agriscan_data/vn_external/04/10_lalua02.jpg,healthy,tungro,0.996463,0,blast,0.001625
+/content/drive/MyDrive/agriscan_data/vn_external/04/1724900179734_a1.jpg,healthy,healthy,0.946065,0,blast,0.051371
+/content/drive/MyDrive/agriscan_data/vn_external/04/2018-07-23-16-50-14.jpg,healthy,healthy,0.999543,0,tungro,0.000241
+/content/drive/MyDrive/agriscan_data/vn_external/04/222.jpg,healthy,healthy,0.996669,0,tungro,0.002445
+/content/drive/MyDrive/agriscan_data/vn_external/04/27072008142252.jpg,healthy,healthy,0.998028,0,tungro,0.001286
+/content/drive/MyDrive/agriscan_data/vn_external/04/333.jpg,healthy,healthy,0.999573,0,tungro,0.000171
+/content/drive/MyDrive/agriscan_data/vn_external/04/Rice-plant-leaf-275421-pixahive.jpg,healthy,healthy,0.999543,0,tungro,0.000179
+/content/drive/MyDrive/agriscan_data/vn_external/04/b77c990e633dac0ff65890b0db32f237_L.jpg,healthy,healthy,0.996231,0,tungro,0.001507
+/content/drive/MyDrive/agriscan_data/vn_external/04/benh vang lá chin som.jpg,healthy,bacterial_blight,0.993470,0,brown_spot,0.004795
+/content/drive/MyDrive/agriscan_data/vn_external/04/dataset-card.jpg,healthy,healthy,0.993823,0,tungro,0.004585
+/content/drive/MyDrive/agriscan_data/vn_external/04/h2-063838_233.jpg,healthy,healthy,0.982115,0,tungro,0.015645
+/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (15).jpg,healthy,healthy,0.999295,0,tungro,0.000351
+/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (28).jpg,healthy,healthy,0.999505,0,tungro,0.000216
+/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (34).jpg,healthy,healthy,0.998567,0,tungro,0.000704
+/content/drive/MyDrive/agriscan_data/vn_external/04/healthy_val (62).jpg,healthy,healthy,0.999547,0,tungro,0.000240
+/content/drive/MyDrive/agriscan_data/vn_external/04/ps_trang_3_15324306082024.jpg,healthy,blast,0.421260,1,brown_spot,0.329729
+/content/drive/MyDrive/agriscan_data/vn_external/04/thancaylua-7143.jpg,healthy,healthy,0.985434,0,tungro,0.011515
+/content/drive/MyDrive/agriscan_data/vn_external/04/unnamed.jpg,healthy,blast,0.609585,0,tungro,0.213710

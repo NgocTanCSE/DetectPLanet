@@ -17,6 +17,29 @@ Cloudflare để so sánh.
 - Pretrained model DINOv2/ConvNeXt được `timm` tải tự động từ HF public, không
   cần token.
 
+## Quickstart Colab bằng Google Drive (không cần GitHub/Kaggle/HF account)
+
+1. Trên máy local, tạo zip code (không gồm dữ liệu nặng):
+
+```bash
+cd /home/ngoctan/Downloads/DetectPLanet
+zip -qr detectplanet_ml_code.zip ml -x 'ml/data/raw/*' 'ml/outputs/*'
+```
+
+2. Upload 3 file lên Google Drive `MyDrive/`:
+
+```text
+MyDrive/detectplanet_ml_code.zip
+MyDrive/benh_lua.zip        # copy sẵn ở DetectPLanet/ml/data/raw/
+MyDrive/dsvn_dl.zip         # copy sẵn ở DetectPLanet/ml/data/raw/
+```
+
+3. Mở `ml/notebooks/colab_train.ipynb` trên Colab, chọn T4 GPU, rồi chạy
+   lần lượt các cell: GPU check → mount Drive → cell lấy repo (tự giải nén
+   `detectplanet_ml_code.zip` vào `/content/DetectPLanet`) → set `DATA_ROOT`
+   → giải nén 2 zip dữ liệu + `download_hf.py --datasets paddy_doctor` →
+   build manifest/splits → train → evaluate → export ONNX → zip kết quả về Drive.
+
 ## Dataset chọn trên HF
 
 | Nguồn | Repo HF | Nội dung / lớp map | License | Vai trò |
@@ -199,6 +222,28 @@ zip -qr /content/drive/MyDrive/detectplanet_ml_$RUN.zip \
   ml/outputs ml/data/splits ml/data/manifests
 ```
 
+## Model đã train (ConvNeXt-Tiny)
+
+> **Lưu ý:** file `model.onnx` **không được lưu trong git** (tránh commit binary lớn / giới
+> hạn GitHub). Trước khi dùng model, hãy tự đặt file ONNX INT8 (~28 MB) vào đúng đường dẫn
+> `ml/outputs/export/convnext_tiny_ft/model.onnx` (lấy từ artifact Colab/Drive hoặc
+> export lại từ `best.pt` bằng `ml/scripts/export_onnx.py`). Repo chỉ lưu metadata,
+> báo cáo và kết quả đánh giá.
+
+Các artifact có trong repo:
+
+- `ml/outputs/export/convnext_tiny_ft/model_meta.json`, `onnx_parity.json`,
+  `quantization_report.json`.
+- `ml/outputs/runs/convnext_tiny_ft/` — `metrics.json`, `history.json`,
+  `eval_grouped.json`, `eval_external.json`, `eval_grouped.csv`,
+  `eval_external.csv`, `test_predictions.npz`.
+- File model local (không commit): `ml/outputs/export/convnext_tiny_ft/model.onnx`
+  (INT8, ~28 MB; nếu export FP32 thì 111 MB) và `model_fp32.onnx`/`best.pt`
+  (~107 MB mỗi file) chỉ giữ local.
+
+Lưu ý: model chưa được nối vào luồng `/analyze`; app hiện vẫn dùng Cloudflare
+Workers AI cho tất cả loại cây.
+
 ## Đọc kết quả
 
 - `ml/outputs/runs/<run>/metrics.json`: accuracy, balanced accuracy, macro-F1,
@@ -222,10 +267,10 @@ Không cần gửi checkpoint/ảnh.
 - Có ngưỡng abstain: max prob < threshold → `uncertain` / fallback Cloudflare.
 - ONNX parity: top-1 agreement 1.0, max abs prob diff < 1e-4 (hoặc ghi rõ nếu lệch).
 
-Sau khi đạt gate mới làm tiếp: `model_service/` (FastAPI + ONNX Runtime) và sửa
-`ScanController.php` gọi local model trước, fallback Cloudflare khi
-`uncertain`/crop chưa hỗ trợ/lỗi service; đồng thời bỏ/đổi `loss 15–30%` và sửa
-`normalizeConfidence()`.
+Chưa tích hợp local model vào app. Khi đạt gate mới làm tiếp: `model_service/`
+(FastAPI + ONNX Runtime) và sửa `ScanController.php` gọi local model trước,
+fallback Cloudflare khi `uncertain`/crop chưa hỗ trợ/lỗi service; đồng thời
+bỏ/đổi `loss 15–30%` và sửa `normalizeConfidence()`.
 
 ## Baseline Cloudflare (tuỳ chọn)
 

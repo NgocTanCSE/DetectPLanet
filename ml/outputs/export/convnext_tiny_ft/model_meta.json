@@ -1,0 +1,207 @@
+{
+  "arch": "convnext_tiny.fb_in22k_ft_in1k",
+  "classes": [
+    "bacterial_blight",
+    "blast",
+    "brown_spot",
+    "tungro",
+    "healthy"
+  ],
+  "image_size": 224,
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "temperature": 0.5152277665706665,
+  "threshold": 0.5,
+  "mode": "finetune",
+  "trained_at": "2026-12-23T14:34:55.350882+00:00",
+  "metrics": {
+    "val": {
+      "n": 2307,
+      "accuracy": 0.9952319029042046,
+      "balanced_accuracy": 0.9940718506514651,
+      "macro_f1": 0.9948423103248475,
+      "confusion_matrix": [
+        [
+          667,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          499,
+          0,
+          0,
+          1
+        ],
+        [
+          2,
+          3,
+          313,
+          1,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          406,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          411
+        ]
+      ],
+      "per_class": {
+        "bacterial_blight": {
+          "precision": 0.9955223880597015,
+          "recall": 0.9985029940119761,
+          "f1-score": 0.9970104633781763,
+          "support": 668.0
+        },
+        "blast": {
+          "precision": 0.9900793650793651,
+          "recall": 0.998,
+          "f1-score": 0.9940239043824701,
+          "support": 500.0
+        },
+        "brown_spot": {
+          "precision": 1.0,
+          "recall": 0.9811912225705329,
+          "f1-score": 0.990506329113924,
+          "support": 319.0
+        },
+        "tungro": {
+          "precision": 0.9975429975429976,
+          "recall": 0.9926650366748166,
+          "f1-score": 0.9950980392156863,
+          "support": 409.0
+        },
+        "healthy": {
+          "precision": 0.9951573849878934,
+          "recall": 1.0,
+          "f1-score": 0.9975728155339806,
+          "support": 411.0
+        },
+        "accuracy": 0.9952319029042046,
+        "macro avg": {
+          "precision": 0.9956604271339916,
+          "recall": 0.9940718506514651,
+          "f1-score": 0.9948423103248475,
+          "support": 2307.0
+        },
+        "weighted avg": {
+          "precision": 0.9952550537445485,
+          "recall": 0.9952319029042046,
+          "f1-score": 0.9952249613952667,
+          "support": 2307.0
+        }
+      }
+    },
+    "test": {
+      "n": 3262,
+      "accuracy": 0.9895769466584917,
+      "balanced_accuracy": 0.9887557167037185,
+      "macro_f1": 0.9891703118778681,
+      "confusion_matrix": [
+        [
+          603,
+          1,
+          4,
+          1,
+          0
+        ],
+        [
+          1,
+          684,
+          2,
+          2,
+          2
+        ],
+        [
+          1,
+          7,
+          780,
+          1,
+          1
+        ],
+        [
+          0,
+          4,
+          1,
+          422,
+          4
+        ],
+        [
+          0,
+          1,
+          0,
+          1,
+          739
+        ]
+      ],
+      "per_class": {
+        "bacterial_blight": {
+          "precision": 0.996694214876033,
+          "recall": 0.9901477832512315,
+          "f1-score": 0.9934102141680395,
+          "support": 609.0
+        },
+        "blast": {
+          "precision": 0.9813486370157819,
+          "recall": 0.9898697539797395,
+          "f1-score": 0.9855907780979827,
+          "support": 691.0
+        },
+        "brown_spot": {
+          "precision": 0.9911054637865311,
+          "recall": 0.9873417721518988,
+          "f1-score": 0.9892200380469245,
+          "support": 790.0
+        },
+        "tungro": {
+          "precision": 0.9882903981264637,
+          "recall": 0.9791183294663574,
+          "f1-score": 0.9836829836829837,
+          "support": 431.0
+        },
+        "healthy": {
+          "precision": 0.9906166219839142,
+          "recall": 0.9973009446693657,
+          "f1-score": 0.9939475453934096,
+          "support": 741.0
+        },
+        "accuracy": 0.9895769466584917,
+        "macro avg": {
+          "precision": 0.9896110671577448,
+          "recall": 0.9887557167037185,
+          "f1-score": 0.9891703118778681,
+          "support": 3262.0
+        },
+        "weighted avg": {
+          "precision": 0.9895990435044008,
+          "recall": 0.9895769466584917,
+          "f1-score": 0.9895758354552405,
+          "support": 3262.0
+        }
+      }
+    }
+  },
+  "onnx_input": "float32 [batch, 3, H, W], RGB normalized",
+  "onnx_output": "float32 [batch, num_classes] raw logits",
+  "calibration": "apply softmax(logits / temperature) in serving",
+  "abstention": "if max(softmax) < threshold return uncertain / fallback"
+}

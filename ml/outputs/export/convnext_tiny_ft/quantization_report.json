@@ -1,0 +1,149 @@
+{
+  "method": "onnxruntime.quantization.quantize_dynamic, weight_type=QUInt8, per_channel=True",
+  "source_file": "model_fp32.onnx",
+  "quantized_file": "model.onnx",
+  "source_size_mb": 111.37,
+  "quantized_size_mb": 28.4,
+  "external_69": {
+    "fp32": {
+      "n": 69,
+      "accuracy": 0.7101,
+      "balanced_acc_present": 0.7057,
+      "macro_f1_present": 0.718,
+      "per_class": {
+        "bacterial_blight": {
+          "n": 20,
+          "recall": 0.7,
+          "precision": 0.8235,
+          "f1": 0.7568
+        },
+        "blast": {
+          "n": 18,
+          "recall": 0.6667,
+          "precision": 0.7059,
+          "f1": 0.6857
+        },
+        "brown_spot": {
+          "n": 12,
+          "recall": 0.6667,
+          "precision": 0.6154,
+          "f1": 0.64
+        },
+        "healthy": {
+          "n": 19,
+          "recall": 0.7895,
+          "precision": 0.7895,
+          "f1": 0.7895
+        }
+      }
+    },
+    "int8": {
+      "n": 69,
+      "accuracy": 0.7101,
+      "balanced_acc_present": 0.7057,
+      "macro_f1_present": 0.718,
+      "per_class": {
+        "bacterial_blight": {
+          "n": 20,
+          "recall": 0.7,
+          "precision": 0.8235,
+          "f1": 0.7568
+        },
+        "blast": {
+          "n": 18,
+          "recall": 0.6667,
+          "precision": 0.7059,
+          "f1": 0.6857
+        },
+        "brown_spot": {
+          "n": 12,
+          "recall": 0.6667,
+          "precision": 0.6154,
+          "f1": 0.64
+        },
+        "healthy": {
+          "n": 19,
+          "recall": 0.7895,
+          "precision": 0.7895,
+          "f1": 0.7895
+        }
+      }
+    },
+    "top1_agreement": 0.9710144927536232,
+    "max_abs_prob_diff": 0.21211947258880648
+  },
+  "rice_leaf_sample_300": {
+    "n_resolved": 300,
+    "fp32": {
+      "n": 300,
+      "accuracy": 1.0,
+      "balanced_acc_present": 1.0,
+      "macro_f1_present": 1.0,
+      "per_class": {
+        "bacterial_blight": {
+          "n": 95,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "blast": {
+          "n": 61,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "brown_spot": {
+          "n": 69,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "tungro": {
+          "n": 75,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        }
+      }
+    },
+    "int8": {
+      "n": 300,
+      "accuracy": 1.0,
+      "balanced_acc_present": 1.0,
+      "macro_f1_present": 1.0,
+      "per_class": {
+        "bacterial_blight": {
+          "n": 95,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "blast": {
+          "n": 61,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "brown_spot": {
+          "n": 69,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        },
+        "tungro": {
+          "n": 75,
+          "recall": 1.0,
+          "precision": 1.0,
+          "f1": 1.0
+        }
+      }
+    },
+    "top1_agreement": 1.0,
+    "max_abs_prob_diff": 0.05886582955257902
+  },
+  "notes": [
+    "Quantized model is committed to stay under GitHub 100MB file limit.",
+    "FP32 ONNX and best.pt stay local (gitignored) for future export/retraining.",
+    "External metrics are computed on the locked 69-image VN set (no tungro)."
+  ]
+}
