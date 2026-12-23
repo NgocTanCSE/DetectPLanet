@@ -4,23 +4,20 @@
  */
 
 /**
- * FadeInView — phần tử xuất hiện mượt khi màn hình mount.
+ * FadeInView — phần tử xuất hiện mượt khi mount / khi dữ liệu sẵn sàng.
  *
  * Chỉ animate opacity + transform (native driver), nên không gây layout lại.
- *
- * @param {number} delay      Độ trễ trước khi chạy (ms) — dùng để so le danh sách.
- * @param {number} duration   Thời lượng (ms).
- * @param {number} translateY Dịch từ dưới lên (px).
- * @param {number} translateX Dịch ngang (px, âm = từ trái vào).
- * @param {number} scaleFrom  Tỉ lệ bắt đầu (1 = không phóng to).
+ * Không animate thoáng qua nếu OS đang bật "giảm chuyển động": component đợi
+ * đọc xong preference (`ready`) rồi mới bắt đầu animation (hoặc hiện ngay).
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { Animated } from 'react-native';
 import {
   duration as durations,
   easing,
   nativeDriver,
-  useReduceMotion,
+  usePersistentAnimatedValue,
+  useReduceMotionState,
 } from '../../utils/motion';
 
 const FadeInView = ({
@@ -33,10 +30,12 @@ const FadeInView = ({
   style,
   ...rest
 }) => {
-  const reduceMotion = useReduceMotion();
-  const progress = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const { reduceMotion, ready } = useReduceMotionState();
+  // If reduce-motion is already known at mount, start fully visible.
+  const progress = usePersistentAnimatedValue(reduceMotion ? 1 : 0);
 
   useEffect(() => {
+    if (!ready) return undefined;
     if (reduceMotion) {
       progress.setValue(1);
       return undefined;
@@ -52,7 +51,7 @@ const FadeInView = ({
 
     animation.start();
     return () => animation.stop();
-  }, [progress, delay, duration, reduceMotion]);
+  }, [progress, delay, duration, reduceMotion, ready]);
 
   const transform = [];
   if (translateY) {
@@ -73,7 +72,7 @@ const FadeInView = ({
 
   return (
     <Animated.View
-      style={[style, { opacity: progress, transform }]}
+      style={[style, { opacity: progress, ...(transform.length ? { transform } : {}) }]}
       {...rest}>
       {children}
     </Animated.View>

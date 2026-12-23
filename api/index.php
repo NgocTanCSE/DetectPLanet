@@ -5,12 +5,17 @@
  */
 
 /**
- * AgriScan AI — API entry point (single router).
+ * DetectPlanet — API entry point (single router).
  * Delegates to api/router.php for controller dispatch.
  */
 
 require_once __DIR__ . '/middleware/cors.php';
 require_once __DIR__ . '/router.php';
+
+// Basic response hardening (nginx also adds these, but the API port may be
+// reached directly in dev/internal setups).
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
 
 // ── CORS ──────────────────────────────────────────────────────────────
 handleCors();
@@ -59,6 +64,20 @@ if (preg_match('#^detectplanet_api(/|$)#i', $target)) {
 // ── Load config (PDO, AI, Google) ─────────────────────────────────────
 require_once __DIR__ . '/config.php';
 mb_internal_encoding('UTF-8');
+
+// Never leak stack traces / SQL errors to clients.
+set_exception_handler(function ($e) {
+    error_log('[uncaught] ' . get_class($e) . ': ' . $e->getMessage());
+    http_response_code(500);
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=utf-8');
+    }
+    echo json_encode([
+        'error'   => 'server',
+        'message' => 'Lỗi máy chủ. Vui lòng thử lại sau.',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+});
 
 // ── Dispatch ──────────────────────────────────────────────────────────
 routeRequest($method, $target);

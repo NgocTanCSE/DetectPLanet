@@ -19,20 +19,20 @@ import {
   View,
   Text,
   TouchableOpacity,
-  ScrollView,
+  FlatList,
   TextInput,
   ActivityIndicator,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
-import { colors, spacing, typography, interactive, iconSize } from '../utils/theme';
+import { colors, spacing, typography, interactive } from '../utils/theme';
 import Icon from '../icons';
-import { chatWithAI, fetchChatHistory, clearChatHistory } from '../services/api';
+import { chatWithAI, fetchChatHistory, clearChatHistory, isApiError } from '../services/api';
 import { BOTTOM_NAV_HEIGHT } from '../components/layout/BottomNav';
 import { Button, ScreenHeader } from '../components';
 import { FadeInView } from '../components/motion';
-import { staggerDelay } from '../utils/motion';
 
 const isWeb = Platform.OS === 'web';
 
@@ -64,21 +64,17 @@ function renderInline(text, baseStyle) {
     });
 }
 
-const SYSTEM_PROMPT = 'Bạn là trợ lý AI AgriScan, chuyên về nông nghiệp và trồng trọt. Trả lời ngắn gọn, thực tế, bằng tiếng Việt.';
+const SYSTEM_PROMPT = 'Bạn là trợ lý AI DetectPlanet, chuyên về nông nghiệp và trồng trọt. Trả lời ngắn gọn, thực tế, bằng tiếng Việt.';
 
 /** @returns {Array<{role: 'system'|'user'|'assistant', content: string}>} */
 const initialMessages = [
   { role: 'system', content: SYSTEM_PROMPT, timestamp: 'init-0' },
   {
     role: 'assistant',
-    content: 'Xin chào! Tôi là trợ lý AgriScan AI. Tôi có thể giúp bạn tư vấn về bệnh thực vật, chăm sóc cây trồng, và phòng tránh sâu bệnh. Bạn cần hỗ trợ gì hôm nay?',
+    content: 'Xin chào! Tôi là trợ lý DetectPlanet. Tôi có thể giúp bạn tư vấn về bệnh thực vật, chăm sóc cây trồng, và phòng tránh bệnh hại. Bạn cần hỗ trợ gì hôm nay?',
     timestamp: 'init-1',
   },
 ];
-
-// Token of the last diagnosis already pushed into the chat. Kept at module
-// level so switching back to the Chat tab does not resend the old context.
-let lastConsumedContext = '';
 
 const SEVERITY_LABEL = {
   healthy: 'Lá khỏe',
@@ -109,23 +105,79 @@ function buildContextPrompt(ctx) {
   return lines.join('\n');
 }
 
+const MessageRow = React.memo(({ msg, loading, onRetry }) => {
+  const isUser = msg.role === 'user';
+  const align = isUser ? 'flex-end' : 'flex-start';
+  const bg = isUser ? colors.primary : colors['surface-container-low'];
+  const color = isUser ? colors['on-primary'] : colors['on-surface'];
+  return (
+    <View
+      style={[
+        styles.msgContainer,
+        { alignSelf: align, backgroundColor: bg },
+        isUser
+          ? { borderBottomRightRadius: 4, borderBottomLeftRadius: 16 }
+          : { borderBottomRightRadius: 16, borderBottomLeftRadius: 4 },
+      ]}>
+      {!isUser && (
+        <View style={[styles.avatar, { backgroundColor: colors['primary-subtle'] }]}>
+          <View style={[styles.avatarDot, { backgroundColor: colors.primary }]} />
+        </View>
+      )}
+      <View style={{ flexShrink: 1 }}>
+        <Text style={[styles.msgText, { color }]}>
+          {renderInline(msg.content, { color })}
+        </Text>
+        {msg.isError ? (
+          <Button
+            variant="text"
+            onPress={onRetry}
+            disabled={loading}
+            accessibilityLabel="Thử lại tin nhắn"
+            style={styles.retryBtn}>
+            Thử lại
+          </Button>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
 export default function ChatScreen({ navigation, route }) {
   const scanContext = navigation?.params?.scanContext || route?.params?.scanContext || null;
   const [messages, setMessages] = useState(initialMessages);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [sendHovered, setSendHovered] = useState(false);
-  const scrollViewRef = useRef(null);
+  const flatListRef = useRef(null);
   const seededRef = useRef('');
+  const userTouchedRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const streamControllerRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => {
+    mountedRef.current = false;
+    requestSeqRef.current += 1;
+    if (streamControllerRef.current) streamControllerRef.current.abort();
+  }, []);
 
   useEffect(() => {
     // Scroll to bottom on new messages
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
+    const timer = setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
     }, 100);
+    return () => clearTimeout(timer);
   }, [messages]);
 
   const runChat = async (baseMessages, text) => {
+    userTouchedRef.current = true;
+    if (streamControllerRef.current) streamControllerRef.current.abort();
+    const controller = new AbortController();
+    streamControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+    const stale = () => !mountedRef.current || controller.signal.aborted || seq !== requestSeqRef.current;
+
     const userMsg = { role: 'user', content: text, timestamp: Date.now() };
     const newMessages = [...baseMessages, userMsg];
     setMessages(newMessages);
@@ -134,19 +186,46 @@ export default function ChatScreen({ navigation, route }) {
 
     try {
       // Send conversation history to backend → Cloudflare Workers AI
-      const response = await chatWithAI(newMessages);
-      const assistantMsg = { role: 'assistant', content: response.content, timestamp: Date.now() };
+      // (options.signal được chatWithAI chuyển tiếp xuống request()).
+      const response = await chatWithAI(newMessages, { signal: controller.signal });
+      if (stale()) return;
+      const content = (response && response.content) || '';
+      // Service hiện trả cờ errored/error (isApiError); giữ regex fallback cho
+      // trường hợp bản service cũ chỉ trả câu thông báo.
+      const failed = isApiError(response)
+        || response?.errored === true
+        || /^Xin lỗi, tôi không thể trả lời ngay lúc này\./.test(content);
+      const assistantMsg = {
+        role: 'assistant',
+        content,
+        timestamp: Date.now(),
+        ...(failed ? { isError: true } : {}),
+      };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      if (stale() || err?.name === 'AbortError') return;
       const errorMsg = {
         role: 'assistant',
         content: 'Xin lỗi, có lỗi xảy ra. Vui lòng thử lại.',
         timestamp: Date.now(),
+        isError: true,
       };
       setMessages((prev) => [...prev, errorMsg]);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
+      if (streamControllerRef.current === controller) streamControllerRef.current = null;
     }
+  };
+
+  const retryLast = () => {
+    if (loading || streamControllerRef.current) return;
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    if (!lastUser) return;
+    const base = messages.filter((m) => !m.isError);
+    // Bỏ tin user cuối để runChat thêm lại đúng một lần (không gửi trùng).
+    const lastIdx = base.map((m) => m.role).lastIndexOf('user');
+    const withoutLast = lastIdx >= 0 ? base.slice(0, lastIdx) : base;
+    runChat(withoutLast, lastUser.content);
   };
 
   const handleSend = () => {
@@ -161,6 +240,7 @@ export default function ChatScreen({ navigation, route }) {
     (async () => {
       try {
         const res = await fetchChatHistory();
+        if (isApiError(res)) return; // giữ lời chào mặc định khi lỗi
         const items = (res.messages || [])
           .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
           .map((m, i) => ({
@@ -168,7 +248,7 @@ export default function ChatScreen({ navigation, route }) {
             content: m.content,
             timestamp: m.createdAt || `history-${i}`,
           }));
-        if (alive && items.length) {
+        if (alive && items.length && !userTouchedRef.current) {
           setMessages([{ role: 'system', content: SYSTEM_PROMPT, timestamp: 'init-0' }, ...items]);
         }
       } catch {
@@ -179,13 +259,31 @@ export default function ChatScreen({ navigation, route }) {
   }, []);
 
   // "Cuộc trò chuyện mới": xoá cả trên máy chủ để không hiện lại khi mở app.
-  const startNewConversation = async () => {
-    setMessages(initialMessages);
-    try {
-      await clearChatHistory();
-    } catch {
-      /* xoá thất bại thì vẫn reset giao diện */
-    }
+  const startNewConversation = () => {
+    const doReset = async () => {
+      userTouchedRef.current = true;
+      requestSeqRef.current += 1;
+      if (streamControllerRef.current) {
+        streamControllerRef.current.abort();
+        streamControllerRef.current = null;
+      }
+      setLoading(false);
+      setMessages(initialMessages);
+      try {
+        await clearChatHistory();
+      } catch {
+        /* xoá thất bại thì vẫn reset giao diện */
+      }
+    };
+    Alert.alert(
+      'Cuộc trò chuyện mới',
+      'Xoá toàn bộ nội dung trò chuyện hiện tại?',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        { text: 'Xoá', style: 'destructive', onPress: doReset },
+      ],
+      { cancelable: true }
+    );
   };
 
   // Opened from "Hỏi AI về kết quả này" → seed the chat with the diagnosis
@@ -196,64 +294,34 @@ export default function ChatScreen({ navigation, route }) {
 
   useEffect(() => {
     if (!scanContext || !contextKey) return;
-    if (seededRef.current === contextKey || lastConsumedContext === contextKey) return;
+    if (seededRef.current === contextKey) return;
     seededRef.current = contextKey;
-    lastConsumedContext = contextKey;
     // Bắt đầu luồng mới cho ca bệnh này để lịch sử hiển thị khớp với máy chủ.
     clearChatHistory().catch(() => {});
     runChat(initialMessages, buildContextPrompt(scanContext));
   }, [contextKey]);
 
-  const renderMessage = (msg, idx) => {
-    const isUser = msg.role === 'user';
-    if (msg.role === 'system') return null; // Don't render system messages
-
-    const align = isUser ? 'flex-end' : 'flex-start';
-    const bg = isUser ? colors.primary : colors['surface-container-low'];
-    const color = isUser ? colors['on-primary'] : colors['on-surface'];
-
-    return (
-      <FadeInView
-        key={msg.timestamp || idx}
-        delay={staggerDelay(idx, 30, 6)}
-        translateY={8}
-        style={[
-          styles.msgContainer,
-          { alignSelf: align, backgroundColor: bg, color },
-          isUser
-            ? { borderBottomRightRadius: 4, borderBottomLeftRadius: 16 }
-            : { borderBottomRightRadius: 16, borderBottomLeftRadius: 4 },
-        ]}>
-        {!isUser && (
-          /* Blue-dot mark instead of psychology avatar icon */
-          <View style={[styles.avatar, { backgroundColor: colors['primary-subtle'] }]}>
-            <View style={[styles.avatarDot, { backgroundColor: colors.primary }]} />
-          </View>
-        )}
-        <Text style={[styles.msgText, { color }]}>
-          {renderInline(msg.content, { color })}
-        </Text>
-      </FadeInView>
-    );
-  };
+  const visibleMessages = messages.filter((m) => m && m.role !== 'system');
 
   return (
     <View style={styles.container}>
-      <ScreenHeader
-        title="Trợ lý AI"
-        subtitle="Tư vấn bệnh cây trồng"
-        onBack={() => navigation?.navigate?.('home')}
-        right={
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Bắt đầu cuộc trò chuyện mới"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={startNewConversation}
-            style={{ padding: 6 }}>
-            <Icon name="refresh" size={18} color={colors.muted} />
-          </TouchableOpacity>
-        }
-      />
+      <FadeInView translateY={6} duration={200}>
+        <ScreenHeader
+          title="Trợ lý AI"
+          subtitle="Tư vấn bệnh cây trồng"
+          onBack={() => navigation?.navigate?.('home')}
+          right={
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Bắt đầu cuộc trò chuyện mới"
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              onPress={startNewConversation}
+              style={{ padding: 6 }}>
+              <Icon name="refresh" size={18} color={colors.muted} />
+            </TouchableOpacity>
+          }
+        />
+      </FadeInView>
 
       {scanContext ? (
         <View style={styles.contextBar}>
@@ -268,31 +336,38 @@ export default function ChatScreen({ navigation, route }) {
         </View>
       ) : null}
 
-      <ScrollView
-        ref={scrollViewRef}
+      <FlatList
+        ref={flatListRef}
+        data={visibleMessages}
+        keyExtractor={(m, i) => String(m.timestamp != null ? m.timestamp : i)}
+        renderItem={({ item }) => (
+          <MessageRow msg={item} loading={loading} onRetry={retryLast} />
+        )}
         style={styles.messages}
         contentContainerStyle={{
-          paddingBottom: BOTTOM_NAV_HEIGHT + 24,
-          gap: 12,
+          paddingBottom: 24,
           paddingTop: spacing['space-md'],
-          paddingHorizontal: spacing.gutter,
         }}
+        ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={9}
+        removeClippedSubviews
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-      >
-        {messages.map(renderMessage)}
-        {loading && (
+        ListFooterComponent={loading ? (
           <View
             style={[
               styles.msgContainer,
-              { alignSelf: 'flex-start', backgroundColor: colors.surface },
+              { alignSelf: 'flex-start', backgroundColor: colors.surface, marginTop: 12 },
             ]}>
             <View style={[styles.avatar, { backgroundColor: colors['primary-subtle'] }]}>
               <View style={[styles.avatarDot, { backgroundColor: colors.primary }]} />
             </View>
             <ActivityIndicator size="small" color={colors.primary} />
           </View>
-        )}
-      </ScrollView>
+        ) : null}
+      />
 
       <KeyboardAvoidingView
         style={styles.inputRow}
@@ -313,7 +388,7 @@ export default function ChatScreen({ navigation, route }) {
           onPress={handleSend}
           disabled={!input.trim() || loading}
           loading={loading}
-          style={[styles.sendBtn, sendHovered && isWeb && { backgroundColor: '#15803d' }]}
+          style={[styles.sendBtn, sendHovered && isWeb && interactive.hover.primary]}
           accessibilityLabel="Gửi tin nhắn"
           onMouseEnter={() => isWeb && setSendHovered(true)}
           onMouseLeave={() => isWeb && setSendHovered(false)}>
@@ -375,6 +450,11 @@ const styles = StyleSheet.create({
     borderTopColor: colors.outline,
     backgroundColor: colors.paper,
     marginBottom: BOTTOM_NAV_HEIGHT,
+  },
+  retryBtn: {
+    marginTop: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 0,
   },
   input: {
     flex: 1,

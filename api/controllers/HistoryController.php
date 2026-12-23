@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — History controller.
+ * DetectPlanet — History controller.
  * GET /history, POST /history/{id}/save, POST /history/{id}/unsave
  */
 
@@ -32,13 +32,24 @@ class HistoryController {
 
     private function handleGetHistory($scope) {
         global $pdo;
+        $limit = (int) ($_GET['limit'] ?? 100);
+        if ($limit < 1) $limit = 100;
+        if ($limit > 200) $limit = 200;
+        $offset = max(0, (int) ($_GET['offset'] ?? 0));
+
+        $total = (int) $pdo->query(
+            "SELECT COUNT(*) FROM scans WHERE scan_status='done' AND deleted_at IS NULL $scope"
+        )->fetchColumn();
+
         $records = $pdo->query(
             "SELECT id, crop, crop_label, disease, confidence, severity, created_at, image, is_saved
-             FROM scans WHERE scan_status='done' $scope ORDER BY created_at DESC"
+             FROM scans WHERE scan_status='done' AND deleted_at IS NULL $scope
+             ORDER BY created_at DESC LIMIT $limit OFFSET $offset"
         )->fetchAll();
 
         $crops = $pdo->query(
-            "SELECT DISTINCT crop, crop_label FROM scans WHERE scan_status='done' AND crop <> '' $scope ORDER BY crop"
+            "SELECT DISTINCT crop, crop_label FROM scans
+              WHERE scan_status='done' AND deleted_at IS NULL AND crop <> '' $scope ORDER BY crop"
         )->fetchAll();
 
         $cropIcons = ['rice' => 'eco', 'tomato' => 'favorites', 'fruit' => 'apple'];
@@ -53,21 +64,25 @@ class HistoryController {
         $filters[] = ['key' => 'danger', 'label' => 'Nguy hiểm', 'icon' => 'warning'];
 
         sendJson([
-            'records' => array_map('mapRecord', $records),
-            'filters' => $filters,
+            'records'  => array_map('mapRecord', $records),
+            'filters'  => $filters,
+            'total'    => $total,
+            'limit'    => $limit,
+            'offset'   => $offset,
+            'has_more' => ($offset + count($records)) < $total,
         ]);
     }
 
     private function handleSave($id, $scope) {
         global $pdo;
-        $stmt = $pdo->prepare("UPDATE scans SET is_saved = 1 WHERE id=? $scope");
+        $stmt = $pdo->prepare("UPDATE scans SET is_saved = 1 WHERE id=? AND deleted_at IS NULL $scope");
         $stmt->execute([$id]);
         sendJson(['ok' => true, 'updated' => $stmt->rowCount() > 0]);
     }
 
     private function handleUnsave($id, $scope) {
         global $pdo;
-        $stmt = $pdo->prepare("UPDATE scans SET is_saved = 0 WHERE id=? $scope");
+        $stmt = $pdo->prepare("UPDATE scans SET is_saved = 0 WHERE id=? AND deleted_at IS NULL $scope");
         $stmt->execute([$id]);
         sendJson(['ok' => true, 'updated' => $stmt->rowCount() > 0]);
     }

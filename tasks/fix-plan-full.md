@@ -1,4 +1,4 @@
-# Audit & Fix Plan — AgriScan AI (React Native CLI)
+# Audit & Fix Plan — DetectPlanet (React Native CLI)
 
 > Generated: 2026-10-23  
 > Scope: User app (`frontend/`), Admin app (`frontend_admin/`), Backend API
@@ -11,8 +11,8 @@
 
 | Layer | Location | Entry file | AppRegistry name | Package ID | Metro port (default) |
 |---|---|---|---|---|---|
-| User app | `/DetectPLanet/` (root) | `index.js` (`import App from './frontend/App'`) | `AgriScanAI` | `com.agriscan.ai` | 8081 |
-| Admin app | `/DetectPLanet/frontend_admin/` | `index.js` (`import App from './src/App'`) | `AgriScanAdmin` | `com.agriscan.admin` | 8081 (conflict!) |
+| User app | `/DetectPLanet/` (root) | `index.js` (`import App from './frontend/App'`) | `DetectPlanet` | `com.agriscan.ai` | 8081 |
+| Admin app | `/DetectPLanet/frontend_admin/` | `index.js` (`import App from './src/App'`) | `DetectPlanetAdmin` | `com.agriscan.admin` | 8081 (conflict!) |
 | API | `/DetectPLanet/api/` | `index.php` → `router.php` | n/a | n/a | HTTP :887 |
 
 ### 1.2 User App — 10 screens
@@ -85,7 +85,7 @@
 
 | # | Priority | Category | Description | Files |
 |---|---|---|---|---|
-| F1 | 🔴 CRITICAL | Config | **Metro port conflict** — both apps use port 8081; running both → "AgriScanAI/AgriScanAdmin has not been registered" | `frontend_admin/package.json`, `frontend_admin/metro.config.js` |
+| F1 | 🔴 CRITICAL | Config | **Metro port conflict** — both apps use port 8081; running both → "DetectPlanet/DetectPlanetAdmin has not been registered" | `frontend_admin/package.json`, `frontend_admin/metro.config.js` |
 | F2 | 🟡 MEDIUM | Config | **jsconfig.json** missing `NotificationsScreen.js` and `ReportScreen.js` from include array | `jsconfig.json` |
 | F3 | 🟡 MEDIUM | Config | **Admin `npm start`** script doesn't set custom Metro port; admin app can't auto-connect to 8082 | `frontend_admin/package.json` |
 | F4 | 🟢 LOW | Config | **Admin `android:reverse`** script doesn't reverse port 8082 | `frontend_admin/package.json` |

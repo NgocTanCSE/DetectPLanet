@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan Admin — Module + Render Validation
+ * DetectPlanet Admin — Module + Render Validation
  *
  * Kiểm tra hai lớp:
  *   1. Module structure  — tất cả file nguồn dự kiến đều tồn tại.
@@ -44,11 +44,13 @@ const EXPECTED_FILES = [
   ['src/api/client.js', true],
   ['src/hooks/useApi.js', true],
   ['src/utils/format.js', true],
+  ['src/utils/report.js', true],
   ['src/utils/motion.js', true],
 
   // Components
   ['src/components/UI.js', true],
   ['src/components/Charts.js', true],
+  ['src/components/ReportItems.js', true],
   ['src/components/Drawer.js', true],
   ['src/components/Toast.js', true],
   ['src/components/ScreenTransition.js', true],
@@ -73,28 +75,29 @@ const EXPECTED_FILES = [
 const EXPECTED_EXPORTS = {
   'src/api/client.js': [
     'api', 'initConfig', 'getApiBase', 'getAdminToken', 'ApiError',
-    'saveConfig', 'errorMessage',
+    'saveConfig', 'errorMessage', 'setUnauthorizedHandler', 'testConnection',
   ],
   'src/config.js': ['DEFAULT_API_BASE', 'DEFAULT_ADMIN_TOKEN', 'STORAGE_KEYS'],
   'src/theme.js': [
-    'colors', 'font', 'radius', 'spacing', 'shadow', 'severityColor',
+    'colors', 'font', 'radius', 'spacing', 'shadow',
   ],
-  'src/hooks/useApi.js': ['useApi', 'useDebounced'],
+  'src/hooks/useApi.js': ['useApi', 'useDebounced', 'useRefresh'],
   'src/utils/format.js': [
     'fmtDate', 'fmtDateTime', 'timeAgo', 'fmtNumber', 'fmtPercent',
-    'fmtCompact', 'toDateInput', 'todayISO', 'daysAgoISO',
-    'SEVERITY_LABEL', 'SEVERITY_TONE', 'STATUS_LABEL', 'STATUS_TONE',
-    'SOURCE_LABEL', 'NOTIFICATION_TYPE_LABEL', 'SCAN_STATUS_LABEL',
-    'severityLabel', 'statusLabel', 'sourceLabel',
-    'notificationTypeLabel', 'targetLabel', 'truncate', 'initials',
+    'isValidIsoDate', 'SEVERITY_LABEL', 'STATUS_LABEL', 'SOURCE_LABEL',
+    'NOTIFICATION_TYPE_LABEL', 'severityLabel', 'statusLabel',
+    'sourceLabel', 'notificationTypeLabel', 'targetLabel', 'truncate',
     'absoluteUrl',
   ],
-  'src/utils/motion.js': ['MOTION', 'useReduceMotion', 'staggerDelay'],
+  'src/utils/motion.js': ['MOTION', 'useReduceMotion'],
+  'src/utils/report.js': ['cleanReportForSave', 'cleanMetricsForSave', 'buildReportSavePayload'],
+  'src/components/ReportItems.js': ['default'],
   'src/components/UI.js': [
-    'Screen', 'Card', 'Section', 'Row', 'Divider', 'Badge', 'Button',
+    'Screen', 'ListScreen', 'Card', 'Section', 'Row', 'Divider', 'Badge', 'Button',
     'IconButton', 'StatCard', 'Input', 'Select', 'ToggleRow', 'Tabs',
-    'Segmented', 'SearchBar', 'Empty', 'Loading', 'ErrorBox', 'KeyValue',
-    'Avatar', 'Pagination', 'ProgressBar', 'ModalSheet', 'styles',
+    'Segmented', 'SearchBar', 'Empty', 'Loading', 'InlineLoading',
+    'ErrorBox', 'KeyValue', 'Avatar', 'Pagination', 'ProgressBar',
+    'ModalSheet', 'styles',
   ],
   'src/components/Charts.js': ['DayBars', 'HBar', 'SeverityBar'],
   'src/components/Drawer.js': ['NAV_GROUPS', 'default'],
@@ -153,7 +156,7 @@ function log(ok, msg) {
 }
 
 console.log('─'.repeat(60));
-console.log('AgriScan Admin — Validate');
+console.log('DetectPlanet Admin — Validate');
 console.log('─'.repeat(60));
 
 // --- Phần 1: File existence ---
@@ -167,6 +170,9 @@ EXPECTED_FILES.forEach(([relPath, isCritical]) => {
   const fullPath = path.join(ROOT, relPath);
   if (fs.existsSync(fullPath)) {
     fileOk++;
+  } else if (!isCritical) {
+    // File tùy chọn (ví dụ .env) không bắt buộc phải có trong repo.
+    return;
   } else {
     fileMissing++;
     const msg = `File ${relPath} ${isCritical ? 'bắt buộc' : 'tùy chọn'} không tồn tại`;

@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: quản lý người dùng.
+ * DetectPlanet — Admin: quản lý người dùng.
  *
  *   GET    /admin/users?q&status&page&per_page&include_deleted
  *   GET    /admin/users/{id}
@@ -207,7 +207,15 @@ class AdminUsersController {
 
         $before = $this->userRow($pdo, $id);
         $stmt = $pdo->prepare('UPDATE users SET ' . implode(', ', $fields) . ' WHERE id = ?');
-        $stmt->execute($params);
+        try {
+            $stmt->execute($params);
+        } catch (Throwable $e) {
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'duplicate', 'message' => 'Email đã được dùng bởi tài khoản khác.', 'field' => 'email'], 409);
+            }
+            error_log('[admin.user.update] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không cập nhật được người dùng. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.user.update', 'users', $id, $before, $this->userRow($pdo, $id));
 
@@ -219,16 +227,23 @@ class AdminUsersController {
         $user = $this->requireUser($pdo, $id);
         $reason = mb_substr(trim((string) ($body['reason'] ?? '')), 0, 500);
 
-        $stmt = $pdo->prepare(
-            "UPDATE users
-                SET status = 'suspended', suspended_at = CURRENT_TIMESTAMP,
-                    suspended_reason = ?, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?"
-        );
-        $stmt->execute([$reason, $id]);
-
-        // Thu hồi mọi phiên đang hoạt động.
-        $pdo->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$id]);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "UPDATE users
+                    SET status = 'suspended', suspended_at = CURRENT_TIMESTAMP,
+                        suspended_reason = ?, updated_at = CURRENT_TIMESTAMP
+                  WHERE id = ?"
+            );
+            $stmt->execute([$reason, $id]);
+            // Thu hồi mọi phiên đang hoạt động.
+            $pdo->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.user.suspend] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không khoá được người dùng. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.user.suspend', 'users', $id,
             ['status' => $user['status']],
@@ -258,14 +273,22 @@ class AdminUsersController {
     private function destroy($pdo, $id) {
         $user = $this->requireUser($pdo, $id);
 
-        $stmt = $pdo->prepare(
-            "UPDATE users
-                SET deleted_at = CURRENT_TIMESTAMP, status = 'deleted',
-                    updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?"
-        );
-        $stmt->execute([$id]);
-        $pdo->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$id]);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "UPDATE users
+                    SET deleted_at = CURRENT_TIMESTAMP, status = 'deleted',
+                        updated_at = CURRENT_TIMESTAMP
+                  WHERE id = ?"
+            );
+            $stmt->execute([$id]);
+            $pdo->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.user.delete] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xoá được người dùng. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.user.delete', 'users', $id,
             ['email' => $user['email'], 'status' => $user['status']],
@@ -277,12 +300,22 @@ class AdminUsersController {
     private function restore($pdo, $id) {
         $user = $this->requireUser($pdo, $id, true);
 
-        $stmt = $pdo->prepare(
-            "UPDATE users
-                SET deleted_at = NULL, status = 'active', updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?"
-        );
-        $stmt->execute([$id]);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "UPDATE users
+                    SET deleted_at = NULL, status = 'active', updated_at = CURRENT_TIMESTAMP
+                  WHERE id = ?"
+            );
+            $stmt->execute([$id]);
+            // Khôi phục cũng thu hồi phiên cũ để tránh session tồn đọng.
+            $pdo->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.user.restore] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không khôi phục được người dùng. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.user.restore', 'users', $id,
             ['status' => 'deleted'],
@@ -292,6 +325,16 @@ class AdminUsersController {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
+
+    private function isUniqueViolation(Throwable $e) {
+        if ($e instanceof PDOException) {
+            $code = (string) $e->getCode();
+            if ($code === '23505' || $code === '23000') return true;
+            if (isset($e->errorInfo[1]) && (int) $e->errorInfo[1] === 1062) return true;
+        }
+        $msg = strtolower($e->getMessage());
+        return strpos($msg, 'duplicate key') !== false || strpos($msg, 'unique constraint') !== false;
+    }
 
     private function scalar($pdo, $sql, array $params) {
         $stmt = $pdo->prepare($sql);

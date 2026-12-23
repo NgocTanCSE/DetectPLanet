@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Component barrel export
+ * DetectPlanet — Component barrel export
  */
 export { default as Button } from './Button';
 export { IconButton } from './Button';

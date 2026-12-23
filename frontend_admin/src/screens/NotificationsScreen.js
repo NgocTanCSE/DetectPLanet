@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi } from '../hooks/useApi';
+import { useApi, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
 import Icon from '../icons';
 import { colors, font, radius } from '../theme';
@@ -15,15 +15,17 @@ import {
   Button,
   Card,
   Divider,
+  Empty,
   ErrorBox,
   Input,
+  InlineLoading,
   KeyValue,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   ProgressBar,
   Row,
-  Screen,
   Select,
   StatCard,
 } from '../components/UI';
@@ -51,10 +53,11 @@ const TARGET_OPTIONS = [
   { value: 'user', label: 'Một người dùng' },
 ];
 
+const EMPTY_CROPS = [];
+
 export default function NotificationsScreen() {
   const toast = useToast();
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [detailId, setDetailId] = useState(null);
 
@@ -64,109 +67,152 @@ export default function NotificationsScreen() {
     per_page: 20,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
+  const { refreshing, onRefresh } = useRefresh(reload);
   const items = data?.items || [];
+  const crops = meta.data?.crops || EMPTY_CROPS;
 
-  const remove = (item) => {
-    Alert.alert('Xoá lần gửi?', 'Toàn bộ thông báo con của lần gửi này cũng bị xoá.', [
-      { text: 'Huỷ', style: 'cancel' },
-      {
-        text: 'Xoá',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.del(`/admin/notifications/${item.id}`);
-            toast.success('Đã xoá lần gửi thông báo.');
-            await reload(true);
-          } catch (err) {
-            toast.error(err.message || 'Không xoá được.');
-          }
+  const remove = useCallback(
+    (item) => {
+      Alert.alert('Xoá lần gửi?', 'Toàn bộ thông báo con của lần gửi này cũng bị xoá.', [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Xoá',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.del(`/admin/notifications/${item.id}`);
+              toast.success('Đã xoá lần gửi thông báo.');
+              if (items.length === 1 && page > 1) setPage(page - 1);
+              else await reload(true);
+            } catch (err) {
+              toast.error(err.message || 'Không xoá được.');
+            }
+          },
         },
-      },
-    ]);
-  };
+      ]);
+    },
+    [toast, items.length, page, reload],
+  );
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(
+    ({ item }) => (
+      <NotificationRow item={item} crops={crops} onOpen={setDetailId} onRemove={remove} />
+    ),
+    [crops, remove],
+  );
+
+  const header = (
+    <View style={{ gap: 12 }}>
       <Row style={{ justifyContent: 'space-between' }}>
         <Text style={styles.count}>{fmtNumber(data?.total)} lần gửi</Text>
         <Button title="Gửi thông báo" icon="send" size="sm" onPress={() => setComposeOpen(true)} />
       </Row>
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={4} label="Đang tải thông báo…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      <View style={{ gap: 10 }}>
-        {items.map((item) => (
-          <Card key={item.id} style={styles.card}>
-            <Pressable
-              onPress={() => setDetailId(item.id)}
-              style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
-            >
-              <View style={styles.iconBox}>
-                <Icon name="notifications" size={18} color={colors.info} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Row gap={6}>
-                  <Text style={styles.title} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Badge label={notificationTypeLabel(item.type)} tone="blue" />
-                </Row>
-                <Text style={styles.body} numberOfLines={2}>
-                  {item.body}
-                </Text>
-                <Text style={styles.meta} numberOfLines={1}>
-                  {targetLabel(item.target, item.targetValue, meta.data?.crops || [])} ·{' '}
-                  {fmtNumber(item.sent)} người nhận · {timeAgo(item.createdAt)}
-                </Text>
-                <View style={{ marginTop: 6 }}>
-                  <ProgressBar value={item.readRate} height={5} />
-                  <Text style={styles.rate}>
-                    Đã đọc {fmtNumber(item.read)}/{fmtNumber(item.sent)} ({fmtPercent(item.readRate)})
-                  </Text>
-                </View>
-              </View>
-            </Pressable>
-            <Pressable onPress={() => remove(item)} hitSlop={8} style={styles.trash}>
-              <Icon name="trash" size={15} color={colors.muted} />
-            </Pressable>
-          </Card>
-        ))}
-      </View>
-
-      {!!data && (
-        <Pagination
-          page={data.page}
-          perPage={data.per_page}
-          total={data.total}
-          onPage={(next) => setPage(next)}
+  const empty =
+    loading && !data ? (
+      <Loading rows={4} label="Đang tải thông báo…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <Empty
+          icon="notifications"
+          title="Chưa có lần gửi thông báo"
+          message="Bấm “Gửi thông báo” để tạo đợt thông báo đầu tiên."
         />
-      )}
+      </Card>
+    ) : null;
+
+  const footer = data ? (
+    <Pagination
+      page={data.page}
+      perPage={data.per_page}
+      total={data.total}
+      onPage={(next) => setPage(next)}
+    />
+  ) : null;
+
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
 
       <ComposeModal
         visible={composeOpen}
         onClose={() => setComposeOpen(false)}
         onDone={() => reload(true)}
         provinces={meta.data?.provinces || []}
-        crops={meta.data?.crops || []}
+        crops={crops}
       />
 
       {!!detailId && (
         <NotificationDetail
           id={detailId}
-          crops={meta.data?.crops || []}
+          crops={crops}
           onClose={() => setDetailId(null)}
         />
       )}
-    </Screen>
+    </>
   );
 }
+
+const NotificationRow = memo(function NotificationRow({ item, crops, onOpen, onRemove }) {
+  return (
+    <Card style={styles.card}>
+      <Pressable
+        onPress={() => onOpen(item.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết thông báo ${item.title}`}
+        style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
+      >
+        <View style={styles.iconBox}>
+          <Icon name="notifications" size={18} color={colors.info} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={6}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.title}
+            </Text>
+            <Badge label={notificationTypeLabel(item.type)} tone="blue" />
+          </Row>
+          <Text style={styles.body} numberOfLines={2}>
+            {item.body}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            {targetLabel(item.target, item.targetValue, crops)} ·{' '}
+            {fmtNumber(item.sent)} người nhận · {timeAgo(item.createdAt)}
+          </Text>
+          <View style={{ marginTop: 6 }}>
+            <ProgressBar value={item.readRate} height={5} />
+            <Text style={styles.rate}>
+              Đã đọc {fmtNumber(item.read)}/{fmtNumber(item.sent)} ({fmtPercent(item.readRate)})
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+      <Pressable
+        onPress={() => onRemove(item)}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={`Xoá lần gửi thông báo ${item.title}`}
+        style={styles.trash}
+      >
+        <Icon name="trash" size={15} color={colors.textSecondary} />
+      </Pressable>
+    </Card>
+  );
+});
 
 function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
   const toast = useToast();
@@ -191,19 +237,80 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
     setPreview(null);
   };
 
+  // Đóng/huỷ modal thì xoá nháp để lần mở sau không dính nội dung cũ.
+  useEffect(() => {
+    if (!visible) reset();
+  }, [visible]);
+
+  const validateTarget = () => {
+    const value = targetValue.trim();
+    if (target !== 'all' && !value) {
+      toast.error('Chọn đối tượng nhận thông báo.');
+      return null;
+    }
+    if (target === 'user' && !/^[1-9]\d*$/.test(value)) {
+      toast.error('Mã người dùng phải là số nguyên dương.');
+      return null;
+    }
+    return value;
+  };
+
+  const describeError = (err, fallback) => {
+    const field = err?.payload?.field;
+    if (field === 'target_value') {
+      if (target === 'user') return 'Mã người dùng phải là số nguyên dương.';
+      if (target === 'crop') return 'Cây trồng không hợp lệ hoặc không còn tồn tại.';
+      return err?.message || 'Đối tượng nhận không hợp lệ.';
+    }
+    if (field === 'title') return 'Tiêu đề phải từ 1 đến 255 ký tự.';
+    if (field === 'body') return 'Nội dung phải từ 1 đến 5000 ký tự.';
+    if (field === 'type') return 'Loại thông báo không hợp lệ.';
+    if (field === 'target') return 'Đối tượng nhận không hợp lệ.';
+    return err?.message || fallback;
+  };
+
+  const updateTargetValue = (value) => {
+    setTargetValue(value);
+    setPreview(null);
+  };
+
   const check = async () => {
+    const value = validateTarget();
+    if (value === null) return;
     setChecking(true);
     setPreview(null);
     try {
       const result = await api.post('/admin/notifications/preview', {
         target,
-        target_value: targetValue,
+        target_value: value,
       });
-      setPreview(result.recipients);
+      setPreview(Number(result?.recipients) || 0);
     } catch (err) {
-      toast.error(err.message || 'Không đếm được người nhận.');
+      toast.error(describeError(err, 'Không đếm được người nhận.'));
     } finally {
       setChecking(false);
+    }
+  };
+
+  const doSend = async () => {
+    setSending(true);
+    try {
+      const result = await api.post('/admin/notifications/broadcast', {
+        title: title.trim(),
+        body: body.trim(),
+        type,
+        target,
+        target_value: targetValue.trim(),
+      });
+      toast.success(`Đã gửi cho ${fmtNumber(result.recipients)} người.`);
+      onDone?.();
+      onClose();
+      reset();
+    } catch (err) {
+      const suffix = err?.status && !err?.payload?.field ? ` (${err.status})` : '';
+      toast.error(`${describeError(err, 'Không gửi được thông báo.')}${suffix}`);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -212,51 +319,80 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
       toast.error('Nhập tiêu đề và nội dung.');
       return;
     }
-    if (target !== 'all' && !targetValue.trim()) {
-      toast.error('Chọn đối tượng nhận.');
+    const value = validateTarget();
+    if (value === null) return;
+    let count = preview;
+    if (count === null) {
+      setChecking(true);
+      try {
+        const result = await api.post('/admin/notifications/preview', {
+          target,
+          target_value: value,
+        });
+        count = Number(result?.recipients) || 0;
+        setPreview(count);
+      } catch (err) {
+        toast.error(describeError(err, 'Không đếm được người nhận.'));
+        return;
+      } finally {
+        setChecking(false);
+      }
+    }
+    if (!count) {
+      toast.error('Không có người nhận phù hợp với đối tượng đã chọn.');
       return;
     }
-    setSending(true);
-    try {
-      const result = await api.post('/admin/notifications/broadcast', {
-        title: title.trim(),
-        body: body.trim(),
-        type,
-        target,
-        target_value: targetValue,
-      });
-      toast.success(`Đã gửi cho ${fmtNumber(result.recipients)} người.`);
-      onDone?.();
-      onClose();
-      reset();
-    } catch (err) {
-      toast.error(err.message || 'Không gửi được thông báo.');
-    } finally {
-      setSending(false);
-    }
+    Alert.alert(
+      'Gửi thông báo?',
+      `Thông báo sẽ được gửi tới ${fmtNumber(count)} người nhận${
+        target === 'all' ? ' (toàn bộ tài khoản đang hoạt động)' : ''
+      }. Không thể hoàn tác.`,
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        { text: 'Gửi', style: 'destructive', onPress: () => doSend() },
+      ],
+    );
   };
 
   return (
     <ModalSheet
       visible={visible}
       title="Gửi thông báo"
-      subtitle="Broadcast tới người dùng đang hoạt động"
+      subtitle="Gửi tới người dùng đang hoạt động"
       onClose={onClose}
       maxHeight="92%"
       footer={
         <>
-          <Button title="Huỷ" variant="secondary" onPress={onClose} />
-          <Button title="Gửi" icon="send" loading={sending} onPress={send} />
+          <Button
+            title="Huỷ"
+            variant="secondary"
+            onPress={onClose}
+            disabled={sending || checking}
+          />
+          <Button
+            title="Gửi"
+            icon="send"
+            loading={sending || checking}
+            disabled={sending || checking}
+            onPress={send}
+          />
         </>
       }
     >
-      <Input label="Tiêu đề *" value={title} onChangeText={setTitle} placeholder="Cảnh báo đạo ôn" />
+      <Input
+        label="Tiêu đề *"
+        value={title}
+        onChangeText={setTitle}
+        placeholder="Cảnh báo đạo ôn"
+        maxLength={255}
+      />
       <Input
         label="Nội dung *"
         value={body}
         onChangeText={setBody}
         multiline
-        placeholder="Nội dung hiển thị trong app…"
+        placeholder="Nội dung hiển thị trong ứng dụng…"
+        maxLength={5000}
       />
       <Select label="Loại" value={type} options={TYPE_OPTIONS} onChange={setType} />
       <Select
@@ -275,7 +411,7 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
           label="Tỉnh/thành"
           value={targetValue}
           options={provinceOptions}
-          onChange={setTargetValue}
+          onChange={updateTargetValue}
           placeholder="Chọn tỉnh"
         />
       )}
@@ -284,17 +420,18 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
           label="Cây trồng"
           value={targetValue}
           options={cropOptions}
-          onChange={setTargetValue}
+          onChange={updateTargetValue}
           placeholder="Chọn cây trồng"
         />
       )}
       {target === 'user' && (
         <Input
-          label="User ID"
+          label="Mã người dùng"
           value={targetValue}
-          onChangeText={setTargetValue}
+          onChangeText={updateTargetValue}
           keyboardType="number-pad"
           placeholder="Ví dụ 12"
+          maxLength={120}
         />
       )}
 
@@ -305,6 +442,7 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
           variant="soft"
           icon="users"
           loading={checking}
+          disabled={sending || checking}
           onPress={check}
           style={{ flex: 1 }}
         />
@@ -314,9 +452,10 @@ function ComposeModal({ visible, onClose, onDone, provinces, crops }) {
       </Row>
 
       <View style={styles.noteBox}>
-        <Icon name="warning" size={15} color="#92400e" />
+        <Icon name="warning" size={15} color={colors.warningText} />
         <Text style={styles.noteText}>
-          Chỉ gửi tới tài khoản đang hoạt động. Không gửi thử nghiệm hàng loạt; kiểm tra kỹ đối tượng.
+          Chỉ gửi tới tài khoản đang hoạt động. Không có chế độ gửi thử; hãy kiểm tra kỹ đối
+          tượng trước khi gửi.
         </Text>
       </View>
     </ModalSheet>
@@ -414,7 +553,7 @@ const styles = StyleSheet.create({
   body: { fontFamily: font.regular, fontSize: 11, lineHeight: 16, color: colors.textSecondary, marginTop: 3 },
   meta: { fontFamily: font.regular, fontSize: 9.5, color: colors.muted, marginTop: 4 },
   rate: { fontFamily: font.regular, fontSize: 9.5, color: colors.muted, marginTop: 3 },
-  trash: { position: 'absolute', right: 10, top: 12, padding: 4 },
+  trash: { position: 'absolute', right: 6, top: 8, padding: 8 },
   noteBox: {
     flexDirection: 'row',
     gap: 8,
@@ -423,7 +562,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: 10,
   },
-  noteText: { flex: 1, fontFamily: font.regular, fontSize: 10.5, lineHeight: 16, color: '#92400e' },
+  noteText: { flex: 1, fontFamily: font.regular, fontSize: 10.5, lineHeight: 16, color: colors.warningText },
   detailBody: { fontFamily: font.regular, fontSize: 12.5, lineHeight: 19, color: colors.text },
   rateLabel: { fontFamily: font.medium, fontSize: 11, color: colors.textSecondary },
   rateValue: { fontFamily: font.bold, fontSize: 11.5, color: colors.text },

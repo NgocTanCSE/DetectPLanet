@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: nhật ký quét cây (log).
+ * DetectPlanet — Admin: nhật ký quét cây (log).
  *
  *   GET    /admin/scans?q&crop&severity&status&from&to&page&per_page&include_deleted
  *   GET    /admin/scans/{id}          chi tiết + detections + pipeline

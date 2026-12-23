@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Alert controller.
+ * DetectPlanet — Alert controller.
  * GET /alerts — danh sách cảnh báo cho cây trồng người dùng đang theo dõi
  * GET /user-crop-preferences — danh sách cây trồng người dùng đã chọn
  * POST /user-crop-preferences — chọn/bỏ chọn cây trồng quan tâm
@@ -67,7 +67,7 @@ class AlertController {
             sendJson(['error' => 'No user', 'message' => 'Vui lòng đăng nhập.'], 401);
             return;
         }
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
         $province = trim((string) ($body['province'] ?? ''));
 
         if ($province !== '' && !isVnProvince($province)) {
@@ -102,7 +102,7 @@ class AlertController {
         }
         // Lấy danh sách crop_id người dùng đang theo dõi
         $stmt = $pdo->prepare("SELECT crop_id FROM user_crop_preferences WHERE user_id=? AND is_active=1");
-        $stmt->execute([$uid]);
+        $stmt->execute([$uid !== null ? (int) $uid : 0]);
         $prefs = $stmt->fetchAll();
 
         if (empty($prefs)) {
@@ -130,15 +130,21 @@ class AlertController {
                AND a.crop_id IN ($placeholders)
                AND (
                    a.season_months = ''
-                   OR a.season_months LIKE '%' || ? || '%'
+                   OR (',' || a.season_months || ',') LIKE ('%,' || ? || ',%')
                )
+               AND (a.valid_from IS NULL OR a.valid_from <= CURRENT_DATE)
                AND (a.province = '' OR a.province = ?)
                AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
              ORDER BY CASE WHEN a.source IN ('official', 'manual') THEN 0
                            WHEN a.source = 'community' THEN 1
                            ELSE 2 END,
                       (a.province = '') ASC,
-                      a.severity DESC,
+                      CASE a.severity
+                          WHEN 'danger'  THEN 1
+                          WHEN 'warning' THEN 2
+                          WHEN 'healthy' THEN 3
+                          ELSE 4
+                      END ASC,
                       a.risk_score DESC,
                       a.crop_id"
         );
@@ -186,7 +192,7 @@ class AlertController {
              WHERE c.slug <> 'other'
              ORDER BY c.label"
         );
-        $stmt->execute([$uid]);
+        $stmt->execute([$uid !== null ? (int) $uid : 0]);
         $rows = $stmt->fetchAll();
 
         sendJson(['preferences' => array_map(function ($r) {
@@ -203,14 +209,23 @@ class AlertController {
 
     private function handleSetPreference($uid) {
         global $pdo;
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
-        $cropId = $body['crop_id'] ?? null;
-        $isActive = $body['is_active'] ?? 1;
-
-        if (!$cropId) {
-            sendJson(['error' => 'missing crop_id'], 400);
+        if ($uid === null || $uid === '') {
+            sendJson(['error' => 'unauthorized', 'message' => 'Vui lòng đăng nhập.'], 401);
             return;
         }
+        $body = readJsonBody();
+        $cropId = filter_var($body['crop_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($cropId === false || $cropId === null || $cropId < 1) {
+            sendJson(['error' => 'missing crop_id', 'message' => 'Thiếu hoặc sai crop_id.'], 400);
+            return;
+        }
+        $isActiveRaw = array_key_exists('is_active', $body) ? $body['is_active'] : 1;
+        $isActiveBool = parseBoolStrict($isActiveRaw);
+        if ($isActiveBool === null) {
+            sendJson(['error' => 'invalid is_active', 'message' => 'is_active chỉ nhận 0 hoặc 1.'], 400);
+            return;
+        }
+        $isActive = $isActiveBool ? 1 : 0;
 
         // Kiểm tra crop tồn tại
         $cropStmt = $pdo->prepare("SELECT id FROM crops WHERE id=?");
@@ -221,18 +236,14 @@ class AlertController {
             return;
         }
 
-        $existingStmt = $pdo->prepare("SELECT 1 FROM user_crop_preferences WHERE user_id=? AND crop_id=?");
-        $existingStmt->execute([$uid, $cropId]);
-        $existing = $existingStmt->fetch();
+        $pdo->prepare(
+            "INSERT INTO user_crop_preferences (user_id, crop_id, is_active, updated_at)
+             VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT (user_id, crop_id) DO UPDATE
+               SET is_active = EXCLUDED.is_active,
+                   updated_at = CURRENT_TIMESTAMP"
+        )->execute([$uid, $cropId, $isActive]);
 
-        if ($existing) {
-            $pdo->prepare("UPDATE user_crop_preferences SET is_active=?, updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND crop_id=?")
-                ->execute([$isActive, $uid, $cropId]);
-        } else {
-            $pdo->prepare("INSERT INTO user_crop_preferences (user_id, crop_id, is_active) VALUES (?, ?, ?)")
-                ->execute([$uid, $cropId, $isActive]);
-        }
-
-        sendJson(['ok' => true, 'crop_id' => $cropId, 'is_active' => (int) $isActive]);
+        sendJson(['ok' => true, 'crop_id' => (int) $cropId, 'is_active' => $isActive]);
     }
 }

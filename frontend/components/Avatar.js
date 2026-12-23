@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Avatar component
+ * DetectPlanet — Avatar component
  *
  * Hình tròn: ảnh URI nếu có, ngược lại hiển thị chữ cái đầu tiên của tên.
  */

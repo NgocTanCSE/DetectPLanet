@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ─────────────────────────────────────────────────────────────────────────
-# AgriScan AI — Unified Docker Compose (ALL services in ONE file)
+# DetectPlanet — Unified Docker Compose (ALL services in ONE file)
 #
 # Services: PostgreSQL + PHP API (both start by default)
 # AI inference: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
@@ -28,14 +28,18 @@ services:
     container_name: agriscan-postgres
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-agriscan}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-agriscan}"]
       interval: 10s
       timeout: 5s
       retries: 5
     environment:
-      POSTGRES_DB: agriscan
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      # Dùng chung DB_* với API để đổi DB_PASS/DB_NAME không làm lệch 2 bên.
+      POSTGRES_DB: ${DB_NAME:-agriscan}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASS:-postgres}
+      # Đồng bộ timezone với PHP (api/config.php hardcode Asia/Ho_Chi_Minh).
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      PGTZ: ${TZ:-Asia/Ho_Chi_Minh}
     ports:
       - "15432:5432"
     volumes:
@@ -56,7 +60,7 @@ services:
     container_name: agriscan-api
     restart: unless-stopped
     ports:
-      - "887:80"                   # Expose API on port 887 (matches app.json extra.apiUrl)
+      - "887:80"                   # Expose API on port 887 (matches app API_URL / 10.0.2.2:887)
       - "1887:80"                  # Second mapping used by the Google OAuth relay:
                                    # Google blocks private-IP redirects, so dev uses
                                    # http://localhost:1887/auth/google/callback
@@ -64,12 +68,16 @@ services:
     env_file:
       - .env
     environment:
-      DB_HOST: ${DB_HOST:-postgres}
+      # Service name cố định trong compose riêng của DetectPLanet (tránh .env cũ
+      # còn trỏ DB_HOST=dp-postgres-test/AgriScanLab làm API không kết nối được).
+      DB_HOST: postgres
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-agriscan}
       DB_USER: ${DB_USER:-postgres}
       DB_PASS: ${DB_PASS:-postgres}
       DB_DRIVER: ${DB_DRIVER:-pgsql}
+      # Đồng bộ timezone log/PHP với PostgreSQL.
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
       # Cloudflare Workers AI — called DIRECTLY from PHP via REST API.
       # Token needs: Account → Workers AI (Edit).
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID}
@@ -87,11 +95,16 @@ services:
       # Google OAuth
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
-      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-com.agriscan.ai://auth}
+      # Để trống = API tự suy ra http(s)://<host>/auth/google/callback
+      # (dev: app mở qua localhost:1887 nên Host là localhost:1887).
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
       # CORS
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
     volumes:
       - ./db/api/uploads:/var/www/html/uploads
+    extra_hosts:
+      # Cho phép API gọi AI endpoint / mock chạy trên host qua host.docker.internal
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres: { condition: service_healthy, required: false }  # required:false so --scale postgres=0 works for serverless mode (API falls back to no-DB state)
 
@@ -107,12 +120,14 @@ services:
     env_file:
       - .env
     environment:
-      DB_HOST: ${DB_HOST:-postgres}
+      DB_HOST: postgres
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-agriscan}
       DB_USER: ${DB_USER:-postgres}
       DB_PASS: ${DB_PASS:-postgres}
       DB_DRIVER: ${DB_DRIVER:-pgsql}
+      # Đồng bộ timezone scheduler với PHP (jobs/run.php APP_TIMEZONE/TZ).
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
       WEATHER_ENABLED: ${WEATHER_ENABLED:-1}
       OPEN_METEO_BASE: ${OPEN_METEO_BASE:-https://api.open-meteo.com/v1/forecast}
       RISK_THRESHOLD: ${RISK_THRESHOLD:-40}

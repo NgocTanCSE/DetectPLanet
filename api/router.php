@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan API — Router.
+ * DetectPlanet API — Router.
  * Maps HTTP method + path to controller actions.
  * Extracted from api/index.php to keep the entry point lean.
  */
@@ -38,6 +38,14 @@ function adminRoute($method, $target) {
     if (strpos($target, 'admin/') !== 0) return false;
     // Route admin cũ (duyệt tin chính thức / báo cáo cộng đồng) nằm ở block method bên dưới.
     if (preg_match('#^admin/(ingest|reports)(/|$)#', $target)) return false;
+
+    if ($target === 'admin/jobs/run') {
+        if ($method !== 'POST') {
+            sendJson(['error' => 'method not allowed'], 405);
+        }
+        (new JobController())->handleAdmin();
+        return true;
+    }
 
     if (strpos($target, 'admin/users') === 0) {
         (new AdminUsersController())->handle($method, $target);
@@ -93,10 +101,10 @@ function routeRequest($method, $target) {
                            FROM job_runs ORDER BY name"
                     )->fetchAll();
                     foreach ($rows as $r) {
+                        // Public health không trả last_message chi tiết (có thể chứa nội dung lỗi/nội bộ).
                         $jobs[$r['name']] = [
                             'lastRunAt'  => $r['last_run_at'],
                             'status'     => $r['last_status'],
-                            'message'    => $r['last_message'],
                             'durationMs' => (int) $r['last_duration_ms'],
                         ];
                     }
@@ -110,10 +118,9 @@ function routeRequest($method, $target) {
                 'db'     => $pdo !== null,
                 'jobs'   => $jobs,
                 'ai'     => [
-                    'configured'   => ($AI['account_id'] !== '' && $AI['api_token'] !== '')
-                                       || $AI['endpoint'] !== '',
-                    'vision_model' => $AI['vision_model'],
-                    'chat_model'   => $AI['chat_model'],
+                    // Không lộ tên model/cấu hình chi tiết ra endpoint công khai.
+                    'configured' => ($AI['account_id'] !== '' && $AI['api_token'] !== '')
+                                    || $AI['endpoint'] !== '',
                 ],
                 'time'   => date('c'),
             ]);
@@ -130,7 +137,9 @@ function routeRequest($method, $target) {
             return true;
         }
 
-        if ($target === 'result/latest' || preg_match('#^result/([A-Za-z0-9_\-]+)$#', $target)) {
+        if ($target === 'result'
+            || $target === 'result/latest'
+            || preg_match('#^result/([A-Za-z0-9_\-]+)$#', $target)) {
             (new ResultController())->handle($target);
             return true;
         }
@@ -290,6 +299,10 @@ function routeRequest($method, $target) {
 
     // DELETE routes
     if ($method === 'DELETE') {
+        if ($target === 'chat/history') {
+            (new ChatController())->handle('DELETE', $target);
+            return true;
+        }
         if (preg_match('#^reports/([A-Za-z0-9_]+)$#', $target)) {
             (new ReportController())->handle('DELETE', $target);
             return true;

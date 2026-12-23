@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — SVG Circular Progress Indicator
+ * DetectPlanet — SVG Circular Progress Indicator
  *
  * Smooth, mathematically exact SVG circular meter with configurable track,
  * stroke width and child content centered natively.

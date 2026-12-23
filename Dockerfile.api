@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ─────────────────────────────────────────────────────────────────────────
-# AgriScan AI — PHP API Dockerfile
+# DetectPlanet — PHP API Dockerfile
 # Multi-stage build: PHP 8.2 with Apache + required extensions
 # ─────────────────────────────────────────────────────────────────────────
 FROM php:8.2-apache
@@ -67,6 +67,8 @@ EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl --fail --silent --max-time 5 "http://127.0.0.1:${PORT:-80}/health" > /dev/null || exit 1
 
-# Support dynamic PORT injection from Render/Railway/Fly
-CMD ["sh", "-c", "sed -i \"s/80/${PORT:-80}/g\" /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf && exec apache2-foreground"]
+# Support dynamic PORT injection from Render/Railway/Fly.
+# Also grant the Apache user write access to the bind-mounted uploads dir
+# (host bind-mount permissions can otherwise override the build-time chown).
+CMD ["sh", "-c", "chmod -R 0777 /var/www/html/uploads 2>/dev/null || true; sed -i \"s/80/${PORT:-80}/g\" /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf && exec apache2-foreground"]
 

@@ -3,17 +3,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ─────────────────────────────────────────────────────────────────────────
-# AgriScan AI — Single-command full-stack Docker launcher
+# DetectPlanet — Single-command full-stack Docker launcher
 #
 #   ./up.sh              # build + start everything (detached, WITH database)
-#   ./up.sh serverless   # build + start WITHOUT database (MVP: FE + API)
+#   ./up.sh serverless   # build + start WITHOUT database (MVP: API + Scheduler)
 #   ./up.sh -f           # follow logs after starting
 #   ./up.sh -f serverless
 #   ./up.sh build        # (re)build images only, don't start
 #
 # Brings up:
-#   Default:  PostgreSQL + PHP API (both start by default)
-#   Serverless (MVP):  PHP API only (postgres scaled to 0 — API uses mock data)
+#   Default:  PostgreSQL + PHP API + Scheduler
+#   Serverless (MVP):  PHP API + Scheduler only (postgres scaled to 0 — no DB)
+#
+# Lưu ý: base compose KHÔNG có service web/nginx. Nginx chỉ được thêm bởi
+# docker-compose.prod.yml (SSL overlay).
 # ─────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -55,16 +58,16 @@ done
 # Default: PostgreSQL + PHP API (both start together)
 # Serverless MVP: skip the DB by scaling postgres=0
 SCALE_POSTGRES=""
-MODE_DESC="PostgreSQL + API + Web"
+MODE_DESC="PostgreSQL + API + Scheduler"
 
 if [ "$SERVERLESS" = true ]; then
     SCALE_POSTGRES="--scale postgres=0"   # skip postgres container
-    MODE_DESC="Web + API (Serverless MVP — no database)"
+    MODE_DESC="API + Scheduler (Serverless MVP — no database)"
 fi
 
 # ── 5. Build + start ────────────────────────────────────────────────
 echo ""
-echo "🚀 AgriScan AI — Docker Stack"
+echo "🚀 DetectPlanet — Docker Stack"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "   Mode: $MODE_DESC"
 echo ""
@@ -78,7 +81,7 @@ fi
 
 # Start services (serverless mode scales postgres=0 to skip the DB)
 if [ "$SERVERLESS" = true ]; then
-    log "🔨 Building and starting serverless stack (Web + API, no DB)..."
+    log "🔨 Building and starting serverless stack (API + Scheduler, no DB)..."
     docker compose up -d --build $SCALE_POSTGRES
 else
     log "🔨 Building and starting all services ($MODE_DESC)..."
@@ -104,14 +107,24 @@ for i in $(seq 1 60); do
 done
 
 # ── Wait for healthy status ─────────────────────────────────────────
+# Chỉ chờ service có healthcheck (bỏ qua scheduler vì healthcheck bị disable
+# trong docker-compose.yml; tránh chờ vô ích 120s).
 log "⏳ Waiting for health checks..."
 HEALTHY=false
 for i in $(seq 1 60); do
-    HEALTHY_COUNT=$(docker compose ps --services --filter "status=running" 2>/dev/null | while read svc; do
-        state=$(docker compose ps --format "{{.State}}" "$svc" 2>/dev/null)
-        if echo "$state" | grep -q "healthy"; then echo "1"; fi
-    done | wc -l | tr -d ' ')
-    if [ "$HEALTHY_COUNT" -ge "$TOTAL" ]; then
+    ALL_OK=true
+    for cid in $(docker compose ps -q 2>/dev/null); do
+        [ -z "$cid" ] && continue
+        status=$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || echo unknown)
+        health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo none)
+        if [ "$status" != "running" ]; then
+            ALL_OK=false
+        fi
+        if [ "$health" = "starting" ] || [ "$health" = "unhealthy" ]; then
+            ALL_OK=false
+        fi
+    done
+    if [ "$ALL_OK" = true ]; then
         HEALTHY=true
         break
     fi
@@ -124,7 +137,7 @@ else
     warn "Some services are still starting up. Check:  docker compose ps"
 fi
 if [ "$HEALTHY" = true ]; then
-    ok "All $TOTAL services are healthy."
+    ok "All health-checked services are healthy."
 fi
 
 # ── 6. Show status + access info ─────────────────────────────────────
@@ -133,11 +146,11 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
-echo "🌐  Web Frontend:  http://localhost"
-echo "🔌  PHP API:       http://localhost:887"
-echo "🧠  AI Service:    Cloudflare Workers AI (called via PHP API, not a local endpoint)"
+echo "🌐  Web UI:         không có trong base compose (chỉ có qua docker-compose.prod.yml overlay)"
+echo "🔌  PHP API:        http://localhost:887"
+echo "🧠  AI Service:     Cloudflare Workers AI (called via PHP API, not a local endpoint)"
 if [ "$SERVERLESS" = false ]; then
-    echo "🗄️   PostgreSQL:   localhost:5432"
+    echo "🗄️   PostgreSQL:    localhost:15432 (map sang 5432 trong container)"
 fi
 echo ""
 echo "📝  Logs:   docker compose logs -f"

@@ -13,10 +13,12 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
 *.mobileprovision
+keystore.properties
 
 # Web build artifacts
 web/index.bundle
@@ -38,8 +40,10 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
 .env
+.env.*
+!.env.example
+!**/.env.example
 
 # Cloudflare Workers
 workers/ai-worker/node_modules/
@@ -52,10 +56,14 @@ workers/ai-worker/.wrangler/
 # Gradle / Android build artifacts (not source)
 .gradle/
 /build/
+/android/build/
 /android/app/build/
+/android/app/.cxx/
 /android/captures/
 /android/.cxx/
 /android/cmake/
+/android/local.properties
+local.properties
 
 # iOS
 /ios
@@ -64,8 +72,14 @@ workers/ai-worker/.wrangler/
 /frontend_admin/android/.gradle/
 /frontend_admin/android/build/
 /frontend_admin/android/app/build/
-/frontend_admin/android/.cxx/
+/frontend_admin/android/app/.cxx/
 /frontend_admin/android/local.properties
+
+# Temporary archives / test artifacts
+*.zip
+
+# Database backups (scripts/backup-db.sh)
+backups/
 
 # ML training data / artifacts (see ml/README.md)
 ml/data/raw/
@@ -80,3 +94,6 @@ ml/outputs/*
 ml/.venv/
 __pycache__/
 *.pyc
+
+# Training artifacts / local dataset cache (see ml/README.md)
+detectplanet_ml_*/

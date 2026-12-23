@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — React Native CLI entry point
+ * DetectPlanet — React Native CLI entry point
  *
  * Previously used Expo's registerRootComponent.
  * Now uses React Native's AppRegistry directly.

@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Professional Vector Icon System
+ * DetectPlanet — Professional Vector Icon System
  *
  * Built with react-native-svg for crisp, pixel-perfect rendering across all
  * platforms (iOS, Android, Web). Replaces toy emojis with high-end, clean
@@ -34,6 +34,29 @@ const ICONS = {
     <>
       <Path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
       <Line x1="4" y1="12" x2="20" y2="12" stroke={c} strokeWidth="2" strokeLinecap="round" />
+    </>
+  ),
+  menu: (c) => (
+    <>
+      <Line x1="3" y1="6" x2="21" y2="6" stroke={c} strokeWidth="2" strokeLinecap="round" />
+      <Line x1="3" y1="12" x2="21" y2="12" stroke={c} strokeWidth="2" strokeLinecap="round" />
+      <Line x1="3" y1="18" x2="21" y2="18" stroke={c} strokeWidth="2" strokeLinecap="round" />
+    </>
+  ),
+  lens_blur: (c) => (
+    <>
+      <Circle cx="12" cy="12" r="3" stroke={c} strokeWidth="2" fill="none" />
+      <Circle cx="5" cy="7" r="2" stroke={c} strokeWidth="1.8" fill="none" />
+      <Circle cx="19" cy="7" r="2" stroke={c} strokeWidth="1.8" fill="none" />
+      <Circle cx="5" cy="17" r="2" stroke={c} strokeWidth="1.8" fill="none" />
+      <Circle cx="19" cy="17" r="2" stroke={c} strokeWidth="1.8" fill="none" />
+    </>
+  ),
+  help: (c) => (
+    <>
+      <Circle cx="12" cy="12" r="9" stroke={c} strokeWidth="2" fill="none" />
+      <Path d="M9.5 9a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 2-2.5 4" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      <Line x1="12" y1="17" x2="12.01" y2="17" stroke={c} strokeWidth="2" strokeLinecap="round" />
     </>
   ),
   menu_book: (c) => (
@@ -474,7 +497,7 @@ const ICONS = {
   ),
 
   play_arrow: (c) => (
-    <Polygon points="5 3 19 12 5 21" fill={c} />
+    <SvgPolygon points="5 3 19 12 5 21" fill={c} />
   ),
 };
 

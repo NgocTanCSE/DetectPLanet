@@ -5,13 +5,16 @@
  */
 
 /**
- * AgriScan AI — Job: nhập tin chính thức từ ppd.gov.vn (GĐ3).
+ * DetectPlanet — Job: nhập tin chính thức từ ppd.gov.vn (GĐ3).
  *
  * THỰC TẾ ĐÃ KHẢO SÁT:
  *  - Mục "Cảnh báo SVGH" không cập nhật từ 2017; không có RSS/sitemap.
  *  - Tin dịch hại nằm rải rác ở "Tin mới nhất" và "Công bố dịch".
  *  → Job này ĐỀ XUẤT tin (status=pending) để người duyệt, KHÔNG tự đăng.
  *    Chỉ tự đăng khi AUTO_APPROVE_OFFICIAL=true và tin có đủ tỉnh + bệnh + mức độ.
+ *
+ * Mỗi bài được ghi trong transaction riêng (kèm auto-publish) để lỗi giữa
+ * chừng không để lại dữ liệu dở dang.
  *
  * Chạy:
  *   php jobs/run.php official-feed
@@ -50,6 +53,7 @@ function jobOfficialFeed($pdo) {
     $candidates = [];
     $seen = [];
     $listingErrors = 0;
+    $parsedItems = 0;
 
     foreach ($sources as $pageUrl) {
         $html = officialHttpGet($pageUrl);
@@ -58,6 +62,7 @@ function jobOfficialFeed($pdo) {
             continue;
         }
         $items = officialParseListing($html, $pageUrl, $prefixes);
+        $parsedItems += count($items);
         $kept = 0;
         foreach ($items as $item) {
             if (!isPestHeadline($item['title'])) continue;
@@ -82,6 +87,7 @@ function jobOfficialFeed($pdo) {
     $autoPublished = 0;
     $unusable   = 0;
     $fetchFails = 0;
+    $writeFails = 0;
     $processed  = 0;
 
     $insertStmt = $pdo->prepare(
@@ -93,7 +99,9 @@ function jobOfficialFeed($pdo) {
          RETURNING id"
     );
 
-    $minDate = strtotime('-2 years');
+    // So sánh theo ngày YYYY-MM-DD trong múi giờ Việt Nam, không dùng timestamp
+    // để tránh lệch timezone giữa site nguồn và server.
+    $minDate = officialCutoffDate();
 
     foreach ($fresh as $i => $candidate) {
         if ($i > 0) sleep(2); // lịch sự với server nhà nước
@@ -109,12 +117,9 @@ function jobOfficialFeed($pdo) {
         $processed++;
 
         // Bài quá cũ (mục Cảnh báo SVGH toàn bài 2015-2017) không có giá trị cảnh báo.
-        if (!empty($article['published_at'])) {
-            $ts = strtotime($article['published_at']);
-            if ($ts !== false && $ts < $minDate) {
-                $unusable++;
-                continue;
-            }
+        if (officialIsStaleArticle($article['published_at'] ?? null, $minDate)) {
+            $unusable++;
+            continue;
         }
 
         if (empty($extract['pests']) || empty($extract['provinces'])) {
@@ -127,61 +132,107 @@ function jobOfficialFeed($pdo) {
         if (count($provinces) > 3) $provinces = [''];
 
         $title = mb_substr($article['title'] ?: $candidate['title'], 0, 500);
+        $sourceUrl = mb_substr((string) $candidate['url'], 0, 500);
 
-        foreach (array_slice($extract['pests'], 0, 3) as $pest) {
-            foreach ($provinces as $province) {
-                $insertStmt->execute([
-                    $candidate['url'],
-                    $title,
-                    $article['published_at'],
-                    $province,
-                    $pest['crop'],
-                    $pest['name_en'],
-                    $pest['label'],
-                    $extract['severity'] ?: 'warning',
-                    mb_substr($extract['summary'], 0, 2000),
-                ]);
-                $newId = $insertStmt->fetchColumn();
-                $insertStmt->closeCursor();
-                if (!$newId) continue; // đã tồn tại
+        try {
+            $counts = jobWithTransaction($pdo, function ($pdo) use (
+                $insertStmt, $autoApprove, $candidate, $sourceUrl, $title, $article,
+                $extract, $provinces
+            ) {
+                $c = 0;
+                $ap = 0;
 
-                $inserted++;
+                foreach (array_slice($extract['pests'], 0, 3) as $pest) {
+                    foreach ($provinces as $province) {
+                        $insertStmt->execute([
+                            $sourceUrl,
+                            $title,
+                            $article['published_at'],
+                            $province,
+                            $pest['crop'],
+                            $pest['name_en'],
+                            $pest['label'],
+                            $extract['severity'] ?: 'warning',
+                            mb_substr($extract['summary'], 0, 2000),
+                        ]);
+                        $newId = $insertStmt->fetchColumn();
+                        $insertStmt->closeCursor();
+                        if (!$newId) continue; // đã tồn tại
 
-                // Không tự đăng tin "hết dịch" hoặc thiếu mức độ.
-                if ($autoApprove && !$extract['resolved'] && $extract['severity'] !== '') {
-                    $row = [
-                        'id'          => (int) $newId,
-                        'source_url'  => $candidate['url'],
-                        'published_at'=> $article['published_at'],
-                        'province'    => $province,
-                        'crop_slug'   => $pest['crop'],
-                        'disease_name'=> $pest['name_en'],
-                        'disease_label' => $pest['label'],
-                        'severity'    => $extract['severity'],
-                        'summary'     => $extract['summary'],
-                    ];
-                    if (officialPublishIngest($pdo, $row)) $autoPublished++;
+                        $c++;
+
+                        // Không tự đăng tin "hết dịch" hoặc thiếu mức độ.
+                        if ($autoApprove && !$extract['resolved'] && $extract['severity'] !== '') {
+                            $row = [
+                                'id'            => (int) $newId,
+                                'source_url'    => $sourceUrl,
+                                'published_at'  => $article['published_at'],
+                                'province'      => $province,
+                                'crop_slug'     => $pest['crop'],
+                                'disease_name'  => $pest['name_en'],
+                                'disease_label' => $pest['label'],
+                                'severity'      => $extract['severity'],
+                                'summary'       => $extract['summary'],
+                            ];
+                            if (officialPublishIngest($pdo, $row)) $ap++;
+                        }
+                    }
                 }
-            }
+                return ['inserted' => $c, 'auto' => $ap];
+            });
+
+            $inserted      += $counts['inserted'];
+            $autoPublished += $counts['auto'];
+        } catch (Throwable $e) {
+            $writeFails++;
+            try { $insertStmt->closeCursor(); } catch (Throwable $ignored) {}
+            error_log(sprintf(
+                'official-feed: article %s failed at %s:%d — %s',
+                $candidate['url'],
+                $e->getFile(),
+                $e->getLine(),
+                $e->getMessage()
+            ));
         }
     }
 
-    $expired = $pdo->exec(
-        "UPDATE crop_disease_alerts
-            SET is_active = 0, updated_at = CURRENT_TIMESTAMP
-          WHERE source = 'official' AND is_active = 1
-            AND valid_to IS NOT NULL AND valid_to < CURRENT_DATE"
-    );
+    $expired = 0;
+    $cleanupFailed = false;
+    try {
+        $expired = (int) jobWithTransaction($pdo, function ($pdo) {
+            return $pdo->exec(
+                "UPDATE crop_disease_alerts
+                    SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                  WHERE source = 'official' AND is_active = 1
+                    AND valid_to IS NOT NULL AND valid_to < CURRENT_DATE"
+            );
+        });
+    } catch (Throwable $e) {
+        $cleanupFailed = true;
+        error_log('official-feed: cleanup failed: ' . $e->getMessage());
+    }
 
     $message = sprintf(
-        'trang lỗi=%d, ứng viên=%d, xử lý=%d, thêm chờ duyệt=%d, tự đăng=%d, bỏ qua=%d, lỗi tải bài=%d, hết hạn=%d',
-        $listingErrors, count($fresh), $processed, $inserted, $autoPublished,
-        $unusable, $fetchFails, (int) $expired
+        'trang lỗi=%d, mục=%d, ứng viên=%d, xử lý=%d, thêm chờ duyệt=%d, tự đăng=%d, bỏ qua=%d, lỗi tải bài=%d, lỗi ghi=%d, hết hạn=%d',
+        $listingErrors, $parsedItems, count($fresh), $processed, $inserted, $autoPublished,
+        $unusable, $fetchFails, $writeFails, $expired
     );
 
     if ($listingErrors === count($sources)) {
         return ['status' => 'error', 'message' => 'Không tải được trang nguồn nào. ' . $message];
     }
 
-    return ['status' => 'ok', 'message' => $message, 'inserted' => $inserted];
+    $degraded = $listingErrors > 0
+        || $fetchFails > 0
+        || $writeFails > 0
+        || $cleanupFailed
+        || $parsedItems === 0
+        || (count($fresh) > 0 && $processed === 0);
+
+    return [
+        'status'   => $degraded ? 'degraded' : 'ok',
+        'message'  => $message,
+        'inserted' => $inserted,
+        'failed'   => $fetchFails + $writeFails + $listingErrors,
+    ];
 }

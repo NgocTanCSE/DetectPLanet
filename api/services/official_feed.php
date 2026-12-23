@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Đọc tin từ website Cục Trồng trọt & BVTV (GĐ3).
+ * DetectPlanet — Đọc tin từ website Cục Trồng trọt & BVTV (GĐ3).
  *
  * Lưu ý đã khảo sát (xem tasks/notes-ppd.md):
  *  - ppd.gov.vn không còn mục "Cảnh báo SVGH" cập nhật (bài mới nhất 2017),
@@ -19,32 +19,171 @@
 require_once __DIR__ . '/text.php';
 require_once __DIR__ . '/provinces.php';
 require_once __DIR__ . '/keywords.php';
+require_once __DIR__ . '/disease_risk.php';
+require_once __DIR__ . '/jobs.php';
+
+const OFFICIAL_HTTP_MAX_BYTES = 3145728; // 3MB — đủ cho 1 bài HTML, chặn response phình to
+const OFFICIAL_HTTP_MAX_REDIRECTS = 3;
 
 /**
- * GET HTML với timeout, UA định danh. Trả null khi lỗi.
+ * Kiểm tra host literal / IP resolve có phải địa chỉ công cộng không.
+ * Trả ['host','port','ip','is_ip'] hoặc null nếu bị chặn.
+ */
+function officialResolvePublicUrl($url) {
+    if (!is_string($url) || $url === '') return null;
+    if (preg_match('/[\x00-\x20\x7f]/', $url)) return null; // chặn khoảng trắng/CRLF injection
+    $parts = parse_url($url);
+    if (!is_array($parts)) return null;
+    if (!empty($parts['user']) || !empty($parts['pass'])) return null;
+
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    if ($scheme !== 'http' && $scheme !== 'https') return null;
+
+    $host = strtolower(trim((string) ($parts['host'] ?? ''), " \t\n\r\0\x0B."));
+    if ($host === '' || $host === 'localhost' || preg_match('/\.(local|internal|localhost)$/i', $host)) {
+        return null;
+    }
+    // URL có IPv6 literal (host chứa ':') → không resolve bằng gethostbynamel an toàn.
+    if (strpos($host, ':') !== false || strpos($host, '[') !== false) return null;
+    // Dạng số/hex/thiếu octet của IPv4 có thể bị resolver hiểu thành IP private.
+    if (preg_match('/^\d+$/', $host) || preg_match('/^0x[0-9a-f]+$/i', $host)) return null;
+    $dotParts = explode('.', $host);
+    if (count($dotParts) > 1 && count($dotParts) !== 4 && array_reduce($dotParts, function ($ok, $p) {
+        return $ok && preg_match('/^\d+$/', $p);
+    }, true)) {
+        return null;
+    }
+    if (count($dotParts) === 4 && array_reduce($dotParts, function ($ok, $p) {
+        return $ok && preg_match('/^\d+$/', $p);
+    }, true)) {
+        foreach ($dotParts as $octet) {
+            if ((int) $octet > 255) return null;
+        }
+    }
+
+    $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
+    if ($port !== 80 && $port !== 443) return null;
+
+    $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
+    if ($isIp) {
+        $ips = [$host];
+    } else {
+        $ips = gethostbynamel($host);
+        if ($ips === false || empty($ips)) return null;
+    }
+
+    foreach ($ips as $ip) {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return null;
+        }
+        // Dải CGNAT 100.64.0.0/10 / multicast / benchmark không nằm trọn trong cờ PHP.
+        if (preg_match('/^(\d+)\.(\d+)\./', $ip, $m)) {
+            $a = (int) $m[1];
+            $b = (int) $m[2];
+            if ($a === 100 && $b >= 64 && $b <= 127) return null;
+            if ($a === 198 && ($b === 18 || $b === 19)) return null;
+            if ($a >= 224) return null;
+        }
+    }
+
+    // URL chuẩn hoá (host không dấu chấm cuối) để CURLOPT_RESOLVE khớp đúng host.
+    $path = $parts['path'] ?? '/';
+    if ($path === '' || $path[0] !== '/') $path = '/' . $path;
+    $query = isset($parts['query']) ? '?' . $parts['query'] : '';
+    $canonical = $scheme . '://' . $host
+        . ((($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80)) ? '' : ':' . $port)
+        . $path . $query;
+
+    return ['url' => $canonical, 'host' => $host, 'port' => $port, 'ip' => $ips[0], 'is_ip' => $isIp];
+}
+
+/**
+ * GET HTML với timeout, UA định danh, chặn SSRF ở từng hop chuyển hướng.
+ * Không bật CURLOPT_FOLLOWLOCATION; tự xử lý redirect và validate từng URL
+ * đích (scheme, port, IP công cộng) trước khi request. Trả null khi lỗi.
  */
 function officialHttpGet($url, $timeout = 20) {
-    for ($attempt = 1; $attempt <= 2; $attempt++) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => $timeout,
-            CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS      => 3,
-            CURLOPT_USERAGENT      => 'AgriScanAI/1.0 (canh bao dich benh; lien he: agriscan.ai)',
-        ]);
-        $body = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err  = curl_error($ch);
-        curl_close($ch);
+    $current = $url;
 
-        if ($body !== false && $code >= 200 && $code < 300) {
-            return $body;
+    for ($hop = 0; $hop <= OFFICIAL_HTTP_MAX_REDIRECTS; $hop++) {
+        $target = officialResolvePublicUrl($current);
+        if ($target === null) {
+            error_log('official: blocked/unsafe URL ' . $current);
+            return null;
         }
-        error_log("official: GET $url failed (attempt $attempt, http=$code, err=$err)");
-        if ($attempt === 1) usleep(1000000);
+        if (!function_exists('curl_init')) {
+            // Fallback stream không pin được IP theo CURLOPT_RESOLVE → từ chối để
+            // không tạo lỗ hổng DNS rebinding; ext-curl là bắt buộc cho fetch an toàn.
+            error_log('official: ext-curl required for SSRF-safe fetch');
+            return null;
+        }
+        $current = $target['url'];
+
+        $nextUrl = null;
+        $resolved = false;
+
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $body = false;
+            $code = 0;
+            $err  = '';
+            $location = '';
+
+            $buf = '';
+            $ch = curl_init($current);
+            $opts = [
+                CURLOPT_RETURNTRANSFER => false,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_CONNECTTIMEOUT => 8,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_USERAGENT      => 'DetectPlanet/1.0 (canh bao dich benh)',
+                CURLOPT_WRITEFUNCTION  => function ($ch, $chunk) use (&$buf) {
+                    if (strlen($buf) + strlen($chunk) > OFFICIAL_HTTP_MAX_BYTES) {
+                        return 0;
+                    }
+                    $buf .= $chunk;
+                    return strlen($chunk);
+                },
+            ];
+            if (defined('CURLOPT_PROTOCOLS')) {
+                $opts[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+            }
+            if (!$target['is_ip']) {
+                $opts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . $target['ip']];
+            }
+            curl_setopt_array($ch, $opts);
+            $ok = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err  = curl_error($ch);
+            $location = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+            curl_close($ch);
+            $body = ($ok !== false) ? $buf : false;
+
+            if ($body !== false && $code >= 200 && $code < 300) {
+                return $body;
+            }
+
+            if (in_array($code, [301, 302, 303, 307, 308], true) && $location !== '') {
+                $nextUrl = officialAbsoluteUrl($location, $current);
+                if ($nextUrl === '') {
+                    error_log("official: invalid redirect location from $current");
+                    return null;
+                }
+                $resolved = true;
+                break;
+            }
+
+            error_log("official: GET $current failed (attempt $attempt, http=$code, err=$err)");
+            if ($attempt === 1) usleep(1000000);
+        }
+
+        if ($resolved && $nextUrl !== null) {
+            $current = $nextUrl;
+            continue;
+        }
+        return null;
     }
+
+    error_log('official: too many redirects for ' . $url);
     return null;
 }
 
@@ -76,14 +215,15 @@ function officialNodeText($node) {
  */
 function officialAbsoluteUrl($href, $baseUrl) {
     $href = trim(html_entity_decode((string) $href));
-    if ($href === '' || strpos($href, 'javascript:') === 0 || strpos($href, '#') === 0) {
+    if ($href === '' || stripos($href, 'javascript:') === 0 || strpos($href, '#') === 0) {
         return '';
     }
     if (preg_match('#^https?://#i', $href)) return $href;
-    if (strpos($href, '//') === 0) return 'https:' . $href;
-
     $parts = parse_url($baseUrl);
-    $scheme = $parts['scheme'] ?? 'https';
+    $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
+    if ($scheme !== 'http' && $scheme !== 'https') $scheme = 'https';
+    if (strpos($href, '//') === 0) return $scheme . ':' . $href;
+
     $host   = $parts['host'] ?? 'ppd.gov.vn';
     if (strpos($href, '/') === 0) return "$scheme://$host$href";
 
@@ -112,7 +252,7 @@ function officialParseListing($html, $pageUrl, $allowedPrefixes = []) {
 
         $url = officialAbsoluteUrl($href, $pageUrl);
         if ($url === '' || isset($seen[$url])) continue;
-        if (parse_url($url, PHP_URL_HOST) !== $pageHost) continue;
+        if (strtolower((string) parse_url($url, PHP_URL_HOST)) !== strtolower((string) $pageHost)) continue;
 
         $path = parse_url($url, PHP_URL_PATH) ?? '';
         if (substr($path, -5) !== '.html') continue;
@@ -234,6 +374,28 @@ function officialExtract($article) {
 }
 
 /**
+ * Ngày cutoff (YYYY-MM-DD) cho tin chính thức: bài cũ hơn 2 năm (giờ VN)
+ * không có giá trị cảnh báo. Tách hàm thuần để test được với mốc thời gian cố định.
+ */
+function officialCutoffDate($now = null) {
+    $tz = new DateTimeZone('Asia/Ho_Chi_Minh');
+    $at = ($now instanceof DateTimeInterface)
+        ? DateTimeImmutable::createFromInterface($now)->setTimezone($tz)
+        : new DateTimeImmutable('now', $tz);
+    return $at->modify('-2 years')->format('Y-m-d');
+}
+
+/**
+ * Bài có published_at hợp lệ và cũ hơn cutoff?
+ */
+function officialIsStaleArticle($publishedAt, $cutoffDate) {
+    if (!is_string($publishedAt) || !is_string($cutoffDate)) return false;
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $publishedAt)) return false;
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $cutoffDate)) return false;
+    return $publishedAt < $cutoffDate;
+}
+
+/**
  * Tạo (hoặc cập nhật) cảnh báo `source='official'` từ một dòng official_ingest.
  *
  * - Chỉ lưu tiêu đề + tóm tắt + link; không đăng lại toàn văn.
@@ -243,78 +405,97 @@ function officialExtract($article) {
  * @return string|null alert id
  */
 function officialPublishIngest($pdo, array $row) {
-    $cropSlug = $row['crop_slug'] ?: 'other';
-    $stmt = $pdo->prepare("SELECT id FROM crops WHERE slug = ? LIMIT 1");
-    $stmt->execute([$cropSlug]);
-    $cropId = $stmt->fetchColumn();
-    if (!$cropId) {
-        $stmt->execute(['other']);
+    return jobWithTransaction($pdo, function ($pdo) use ($row) {
+        $cropSlug = $row['crop_slug'] ?: 'other';
+        $stmt = $pdo->prepare("SELECT id FROM crops WHERE slug = ? LIMIT 1");
+        $stmt->execute([$cropSlug]);
         $cropId = $stmt->fetchColumn();
-    }
-    if (!$cropId) return null;
+        if (!$cropId) {
+            $stmt->execute(['other']);
+            $cropId = $stmt->fetchColumn();
+        }
+        if (!$cropId) return null;
 
-    $province    = isVnProvince($row['province'] ?? '') ? $row['province'] : '';
-    $published   = !empty($row['published_at']) ? $row['published_at'] : date('Y-m-d');
-    $validTo     = date('Y-m-d', strtotime($published . ' +30 days'));
-    $label       = $row['disease_label'] ?: ($row['disease_name'] ?: 'Cảnh báo dịch hại');
-    $diseaseName = $row['disease_name'] ?: $label;
+        $province    = isVnProvince($row['province'] ?? '') ? $row['province'] : '';
+        $published   = !empty($row['published_at']) ? $row['published_at'] : date('Y-m-d');
+        $validTo     = date('Y-m-d', strtotime($published . ' +30 days'));
+        $label       = $row['disease_label'] ?: ($row['disease_name'] ?: 'Cảnh báo dịch hại');
+        $diseaseName = $row['disease_name'] ?: $label;
 
-    $externalId = 'official:' . sha1($row['source_url'] . '|' . $label . '|' . $province);
-    $alertId    = 'alt_o_' . substr(sha1($externalId), 0, 24);
+        $externalId = 'official:' . sha1($row['source_url'] . '|' . $label . '|' . $province);
+        $alertId    = 'alt_o_' . substr(sha1($externalId), 0, 24);
 
-    $description = trim((string) ($row['summary'] ?? ''));
-    if ($description === '') {
-        $description = $row['title'];
-    }
+        $description = trim((string) ($row['summary'] ?? ''));
+        if ($description === '') {
+            $description = $row['title'];
+        }
 
-    $recommendation = 'Theo dõi đồng ruộng thường xuyên, áp dụng phòng trừ tổng hợp (IPM). '
-        . 'Đọc khuyến cáo chi tiết trong bài gốc và liên hệ khuyến nông địa phương trước khi xử lý.';
+        $recommendation = 'Theo dõi đồng ruộng thường xuyên, áp dụng phòng trừ tổng hợp (IPM). '
+            . 'Đọc khuyến cáo chi tiết trong bài gốc và liên hệ khuyến nông địa phương trước khi xử lý.';
 
-    $pdo->prepare(
-        "INSERT INTO crop_disease_alerts
-           (id, crop_id, disease_name, disease_label, severity, season_months, province,
-            description, recommendation, is_active, source, risk_score,
-            valid_from, valid_to, external_id, source_url)
-         VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 1, 'official', 0, ?, ?, ?, ?)
-         ON CONFLICT (external_id) WHERE external_id <> ''
-         DO UPDATE SET severity       = EXCLUDED.severity,
-                       description    = EXCLUDED.description,
-                       recommendation = EXCLUDED.recommendation,
-                       valid_from     = EXCLUDED.valid_from,
-                       valid_to       = EXCLUDED.valid_to,
-                       source_url     = EXCLUDED.source_url,
-                       is_active      = 1,
-                       updated_at     = CURRENT_TIMESTAMP"
-    )->execute([
-        $alertId,
-        $cropId,
-        $diseaseName,
-        $label,
-        $row['severity'] ?: 'warning',
-        $province,
-        mb_substr($description, 0, 2000),
-        $recommendation,
-        $published,
-        $validTo,
-        $externalId,
-        $row['source_url'],
-    ]);
+        $pdo->prepare(
+            "INSERT INTO crop_disease_alerts
+               (id, crop_id, disease_name, disease_label, severity, season_months, province,
+                description, recommendation, is_active, source, risk_score,
+                valid_from, valid_to, external_id, source_url)
+             VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 1, 'official', 0, ?, ?, ?, ?)
+             ON CONFLICT (external_id) WHERE external_id <> ''
+             DO UPDATE SET severity       = EXCLUDED.severity,
+                           description    = EXCLUDED.description,
+                           recommendation = EXCLUDED.recommendation,
+                           valid_from     = EXCLUDED.valid_from,
+                           valid_to       = EXCLUDED.valid_to,
+                           source_url     = EXCLUDED.source_url,
+                           is_active      = 1,
+                           updated_at     = CURRENT_TIMESTAMP"
+        )->execute([
+            $alertId,
+            $cropId,
+            $diseaseName,
+            $label,
+            $row['severity'] ?: 'warning',
+            $province,
+            mb_substr($description, 0, 2000),
+            $recommendation,
+            $published,
+            $validTo,
+            $externalId,
+            $row['source_url'],
+        ]);
 
-    // Ẩn bản dự báo thời tiết trùng bệnh (cùng tỉnh hoặc toàn quốc).
-    $pdo->prepare(
-        "UPDATE crop_disease_alerts
-            SET is_active = 0, updated_at = CURRENT_TIMESTAMP
-          WHERE source = 'weather' AND is_active = 1
-            AND crop_id = ?
-            AND (province = ? OR province = '' OR ? = '')
-            AND lower(disease_label) = lower(?)"
-    )->execute([$cropId, $province, $province, $label]);
+        // Ẩn bản dự báo thời tiết trùng bệnh (cùng tỉnh hoặc toàn quốc) — so
+        // khớp theo cùng chuẩn hoá/alias với job weather-risk.
+        $wStmt = $pdo->prepare(
+            "SELECT id, disease_name, disease_label
+               FROM crop_disease_alerts
+              WHERE source = 'weather' AND is_active = 1
+                AND crop_id = ?
+                AND (province = ? OR province = '' OR ? = '')"
+        );
+        $wStmt->execute([$cropId, $province, $province]);
+        $weatherIds = [];
+        foreach ($wStmt->fetchAll() as $wa) {
+            if (riskDiseaseNamesMatch($label, (string) ($wa['disease_name'] ?? ''))
+                || riskDiseaseNamesMatch($label, (string) ($wa['disease_label'] ?? ''))
+            ) {
+                $weatherIds[] = (string) $wa['id'];
+            }
+        }
+        if ($weatherIds) {
+            $placeholders = implode(',', array_fill(0, count($weatherIds), '?'));
+            $pdo->prepare(
+                "UPDATE crop_disease_alerts
+                    SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                  WHERE id IN ($placeholders) AND source = 'weather'"
+            )->execute($weatherIds);
+        }
 
-    $pdo->prepare(
-        "UPDATE official_ingest
-            SET status = 'approved', alert_id = ?, reviewed_at = CURRENT_TIMESTAMP
-          WHERE id = ?"
-    )->execute([$alertId, $row['id']]);
+        $pdo->prepare(
+            "UPDATE official_ingest
+                SET status = 'approved', alert_id = ?, reviewed_at = CURRENT_TIMESTAMP
+              WHERE id = ?"
+        )->execute([$alertId, $row['id']]);
 
-    return $alertId;
+        return $alertId;
+    });
 }

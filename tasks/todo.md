@@ -32,7 +32,7 @@ Thứ tự trong file = thứ tự làm. Task có 🔒 là chặn task khác.
 
 - [x] **G2-04 Adapter Open-Meteo** (~0.5 ngày)
   - `api/services/weather.php`: `fetchForecast($lat, $lon, $days = 7)`.
-  - Timeout 15s, retry 1 lần, `User-Agent: AgriScanAI/1.0`.
+  - Timeout 15s, retry 1 lần, `User-Agent: DetectPlanet/1.0`.
   - Chuẩn hoá về cấu trúc `days[]` (mục 5.1 plan); lưu raw vào `weather_snapshots`.
   - **Xong khi:** gọi thật 1 tỉnh trả đủ 7 ngày; ngắt mạng → trả `null` + log, không throw ra ngoài.
 

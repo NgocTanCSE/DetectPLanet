@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Top App Header
+ * DetectPlanet — Top App Header
  *
  * Flat header with back-arrow icon + text buttons. A subtle green dot serves
  * as the brand mark when the back button is hidden. All title/subtitle text
@@ -13,8 +13,9 @@
  * On the white canvas: header background is white, text is dark,
  * active accent is green.  Hover states on web lighten interactive buttons.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, Platform, StatusBar } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, typography, z, interactive, radius } from '../../utils/theme';
 import Icon from '../../icons';
 import { getCurrentUser } from '../../services/auth';
@@ -25,31 +26,21 @@ export const DESKTOP_BREAKPOINT = 768;
 const isWeb = Platform.OS === 'web';
 
 /**
- * Cross-platform top inset.
- * - iOS: 44pt (static safe-area baseline for notch/status bar).
- * - Android: real status bar height via StatusBar.currentHeight (read in effect
- *   because it can be 0 on the first render).
- * - web/other: 0 (browser handles the status bar).
+ * Cross-platform top inset from the single SafeAreaProvider source of truth.
+ * (App.js no longer applies a top inset on its outer SafeAreaView, so screens
+ * do not double-pad under the status bar.)
  */
 export function useTopInset() {
-  const [topInset, setTopInset] = useState(0);
-
-  useEffect(() => {
-    if (Platform.OS === 'android') {
-      const h = StatusBar.currentHeight || 0;
-      setTopInset(h);
-    } else if (Platform.OS === 'ios') {
-      setTopInset(44);
-    } else {
-      setTopInset(0);
-    }
-  }, []);
-
-  return topInset;
+  const insets = useSafeAreaInsets();
+  const insetTop = insets?.top || 0;
+  if (insetTop > 0) return insetTop;
+  if (Platform.OS === 'android') return StatusBar.currentHeight || 0;
+  if (Platform.OS === 'ios') return 44;
+  return 0;
 }
 
 const AppHeader = ({
-  title = 'AgriScan AI',
+  title = 'DetectPlanet',
   subtitle = '',
   showBack = false,
   onBack = () => {},
@@ -72,6 +63,7 @@ const AppHeader = ({
         <View style={styles.left}>
           {showBack ? (
             <TouchableOpacity
+              accessibilityRole="button"
               accessibilityLabel="Quay lại"
               style={[styles.textBtn, webCursor, hoveredIdx === 'back' && isWeb && interactive.hover.surface, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
               onPress={onBack}
@@ -108,6 +100,7 @@ const AppHeader = ({
           {actions.map((a, i) => (
             <TouchableOpacity
               key={a.label || i}
+              accessibilityRole="button"
               accessibilityLabel={a.label}
               style={[styles.textBtn, webCursor, { flexDirection: 'row', alignItems: 'center', gap: 4 }, hoveredIdx === i && isWeb && interactive.hover.surface]}
               onPress={a.onPress}
@@ -122,8 +115,7 @@ const AppHeader = ({
           ))}
 
           {user?.avatar && !user.avatar.includes('favicon.ico') ? (
-            <Image source={{ uri: user.avatar }} style={styles.profile}
-            onError={(e) => console.warn('Profile image error:', e.nativeEvent?.error)} />
+            <Image source={{ uri: user.avatar }} style={styles.profile} />
           ) : (
             <View style={styles.profileFallback}>
               <Text style={styles.profileInitial}>

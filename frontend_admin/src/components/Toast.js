@@ -13,9 +13,9 @@ import { colors, font, radius, shadow } from '../theme';
 const ToastContext = createContext(null);
 
 const TONES = {
-  success: { bg: '#0f2e1c', fg: '#bbf7d0', icon: 'check_circle' },
-  error: { bg: '#3b0d0d', fg: '#fecaca', icon: 'error' },
-  info: { bg: '#0f172a', fg: '#e2e8f0', icon: 'notifications' },
+  success: { bg: colors.toastSuccessBg, fg: colors.toastSuccessFg, icon: 'check_circle' },
+  error: { bg: colors.toastErrorBg, fg: colors.toastErrorFg, icon: 'error' },
+  info: { bg: colors.toastInfoBg, fg: colors.toastInfoFg, icon: 'notifications' },
 };
 
 export function ToastProvider({ children }) {
@@ -77,12 +77,19 @@ export function ToastProvider({ children }) {
       {children}
       {!!toast && (
         <Animated.View
+          accessibilityLiveRegion="polite"
+          accessibilityRole="alert"
           style={[
             styles.wrap,
             { opacity, bottom: insets.bottom + 20, backgroundColor: tone.bg },
           ]}
         >
-          <Pressable style={styles.inner} onPress={hide}>
+          <Pressable
+            style={styles.inner}
+            onPress={hide}
+            accessibilityRole="button"
+            accessibilityLabel={`${toast.message}. Chạm để đóng thông báo.`}
+          >
             <Icon name={tone.icon} size={17} color={tone.fg} />
             <Text style={[styles.text, { color: tone.fg }]} numberOfLines={4}>
               {toast.message}

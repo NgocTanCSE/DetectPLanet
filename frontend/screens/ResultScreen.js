@@ -4,7 +4,7 @@
  */
 
 /**
- * ResultScreen — AgriScan AI Diagnosis Detail (Text-Only Redesign + Saved Reports)
+ * ResultScreen — DetectPlanet Diagnosis Detail (Text-Only Redesign + Saved Reports)
  *
  * Clean, authoritative agricultural diagnostic report. All icons removed;
  * replaces them with text labels, green-dot marks, and numbered indicators.
@@ -15,26 +15,31 @@
  *
  * Flat surfaces: no card shadows (shadowFlat everywhere), border-only style.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
-  Image,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
   Share,
-  Platform,
+  ActivityIndicator,
+  Animated,
 } from 'react-native';
 import { colors, typography, spacing, shadowFlat } from '../utils/theme';
 import Icon from '../icons';
 import ProgressCircle from '../components/layout/ProgressCircle';
-import { emptyReport } from '../utils/dto';
-import { fetchResultReport } from '../services/api';
+import { getResult, isApiError } from '../services/api';
 import { saveReport, unsaveReport } from '../services/storage';
 import { Button, Badge, Card, SectionHeader, ScreenHeader } from '../components';
-import { BOTTOM_NAV_HEIGHT } from '../components/layout/BottomNav';
-import { useCountUp } from '../utils/motion';
+import {
+  useCountUp,
+  useReduceMotion,
+  usePersistentAnimatedValue,
+  duration as motionDuration,
+  easing,
+} from '../utils/motion';
+import { FadeInView } from '../components/motion';
 
 /** Vòng tròn độ tin cậy: đếm 0 → giá trị thật, chỉ component này re-render. */
 const ConfidenceGauge = ({ value }) => {
@@ -50,80 +55,180 @@ const ConfidenceGauge = ({ value }) => {
   );
 };
 
+const severityBanner = (sev) => {
+  if (sev === 'warning') {
+    return { label: 'Cần chú ý - Theo dõi vườn', severity: 'warning' };
+  }
+  if (sev === 'healthy') {
+    return { label: 'Cây khỏe - Không phát hiện bệnh', severity: 'healthy' };
+  }
+  return { label: 'Nguy hiểm - Cần xử lý sớm', severity: 'danger' };
+};
+
+// Màu chấm trạng thái theo giá trị thực (không tô màu cố định).
+const toneForValue = (value, kind) => {
+  const s = String(value || '').toLowerCase();
+  if (/cao|nặng|nghiêm trọng|nhanh|mạnh|lan rộng|khắp/.test(s)) return 'danger';
+  if (/trung bình|vừa|chậm|theo dõi|cục bộ/.test(s)) return 'warning';
+  if (kind === 'loss') return /thấp|nhẹ|ít|không/.test(s) ? 'healthy' : 'warning';
+  return 'healthy';
+};
+const toneColor = (tone) => {
+  if (tone === 'danger') return colors['status-danger-bright'];
+  if (tone === 'warning') return colors['status-warning-bright'];
+  return colors['status-healthy-bright'];
+};
+
 const ResultScreen = ({ navigation, route }) => {
   const scanId = navigation?.params?.scanId || route?.params?.scanId || '';
   const [isZoomed, setZoomed] = useState(false);
   const [isSaved, setSaved] = useState(false);
   const [open, setOpen] = useState(null);
   const [toast, setToast] = useState({ visible: false, message: '' });
-  const [report, setReport] = useState(emptyReport());
-
-  const severityBanner = (sev) => {
-    if (sev === 'warning') {
-      return { label: 'Cần chú ý - Theo dõi vườn', severity: 'warning' };
-    }
-    if (sev === 'healthy') {
-      return { label: 'Cây khỏe - Không phát hiện bệnh', severity: 'healthy' };
-    }
-    return { label: 'Nguy hiểm - Cần xử lý sớm', severity: 'danger' };
-  };
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const toastTimer = useRef(null);
+  const reduceMotion = useReduceMotion();
+  const zoomAnim = usePersistentAnimatedValue(1);
+  const zoomAnimationRef = useRef(null);
 
   useEffect(() => {
+    if (zoomAnimationRef.current) {
+      zoomAnimationRef.current.stop();
+      zoomAnimationRef.current = null;
+    }
+    if (reduceMotion) {
+      zoomAnim.setValue(isZoomed ? 1.4 : 1);
+      return undefined;
+    }
+    const anim = Animated.timing(zoomAnim, {
+      toValue: isZoomed ? 1.4 : 1,
+      duration: motionDuration.fast,
+      easing: easing.decelerate,
+      useNativeDriver: true,
+    });
+    zoomAnimationRef.current = anim;
+    anim.start(() => {
+      if (zoomAnimationRef.current === anim) zoomAnimationRef.current = null;
+    });
+    return () => {
+      anim.stop();
+      if (zoomAnimationRef.current === anim) zoomAnimationRef.current = null;
+    };
+  }, [isZoomed, reduceMotion, zoomAnim]);
+
+  // Dừng animation zoom khi unmount.
+  useEffect(() => () => {
+    if (zoomAnimationRef.current) {
+      zoomAnimationRef.current.stop();
+      zoomAnimationRef.current = null;
+    }
+  }, []);
+
+  const showToast = (message, duration = 2400) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ visible: true, message });
+    toastTimer.current = setTimeout(() => {
+      setToast({ visible: false, message: '' });
+      toastTimer.current = null;
+    }, duration);
+  };
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
     const load = async () => {
+      setLoading(true);
+      setError('');
       try {
-        const r = await fetchResultReport(scanId);
-        setReport(r);
-        setSaved(r.is_saved === 1 || r.is_saved === true);
+        if (!scanId) throw new Error('missing-id');
+        const r = await getResult(scanId, { force: reloadKey > 0 });
+        if (!alive) return;
+        if (isApiError(r) || !r || !r.id) {
+          const type = r && r.type;
+          setError(
+            type === 'timeout' || type === 'aborted'
+              ? 'Máy chủ phản hồi quá lâu. Vui lòng thử lại.'
+              : 'Không thể kết nối máy chủ để tải kết quả chẩn đoán.'
+          );
+          setReport(null);
+        } else {
+          setReport(r);
+          setImageFailed(false);
+          setSaved(r.is_saved === 1 || r.is_saved === true);
+        }
       } catch {
-        /* no backend */
+        if (alive) {
+          setError('Không thể kết nối máy chủ để tải kết quả chẩn đoán.');
+          setReport(null);
+        }
+      } finally {
+        if (alive) setLoading(false);
       }
     };
     load();
-  }, [scanId]);
+    return () => { alive = false; };
+  }, [scanId, reloadKey]);
+
+  const retry = () => setReloadKey((k) => k + 1);
 
   const onBack = () => navigation?.navigate?.('home');
   const onScanAnother = () => navigation?.navigate?.('camera');
 
   const onSave = async () => {
+    if (saving || !report) return;
     const reportId = report.id || '';
+    setSaving(true);
     try {
       if (isSaved) {
         const result = await unsaveReport(reportId);
         if (result?.ok !== false) {
           setSaved(false);
-          setToast({ visible: true, message: 'Đã hủy lưu khỏi sổ theo dõi.' });
+          showToast('Đã hủy lưu khỏi sổ theo dõi.');
         } else {
-          setToast({ visible: true, message: 'Lỗi lưu báo cáo.' });
+          showToast(result?.type === 'network' || result?.type === 'timeout'
+            ? 'Không kết nối được máy chủ. Vui lòng thử lại.'
+            : 'Lỗi lưu báo cáo.');
         }
       } else {
         const result = await saveReport(report);
         if (result?.ok !== false) {
           setSaved(true);
-          setToast({ visible: true, message: `Đã lưu mẫu #${reportId || '-'} vào sổ theo dõi!` });
+          showToast(`Đã lưu mẫu #${reportId || '-'} vào sổ theo dõi!`);
         } else {
-          setToast({ visible: true, message: 'Lỗi lưu báo cáo.' });
+          showToast(result?.type === 'network' || result?.type === 'timeout'
+            ? 'Không kết nối được máy chủ. Vui lòng thử lại.'
+            : 'Lỗi lưu báo cáo.');
         }
       }
     } catch {
-      setToast({ visible: true, message: 'Lỗi lưu báo cáo.' });
+      showToast('Lỗi lưu báo cáo.');
+    } finally {
+      setSaving(false);
     }
-    setTimeout(() => setToast({ visible: false, message: '' }), 2400);
   };
 
   const shareResult = async () => {
+    if (!report) return;
+    const text = `Báo cáo DetectPlanet #${report.id || '-'} | ${report.crop || 'Cây'}: ${report.disease || 'Chưa rõ'} (${report.confidence || '0'}%)`;
     try {
-      await Share.share({
-        message: `Báo cáo AgriScan AI #${report.id || '-'} | ${report.crop || 'Cây'}: ${report.disease || 'Chưa rõ'} (${report.confidence || '0'}%)`,
-        url: report.image || 'https://agriscan.ai',
-      });
+      await Share.share({ message: text });
     } catch {
-      setToast({ visible: true, message: 'Đã sao chép liên kết báo cáo!' });
-      setTimeout(() => setToast({ visible: false, message: '' }), 2000);
+      showToast('Không thể chia sẻ kết quả.');
     }
   };
 
   // Chuyển nguyên kết quả chẩn đoán sang màn Chat để hỏi đáp tiếp với AI.
   const askAI = () => {
+    if (!report) return;
     navigation?.navigate?.('chat', {
       scanContext: {
         at: Date.now(),
@@ -140,16 +245,20 @@ const ResultScreen = ({ navigation, route }) => {
 
   // Báo dịch ngoài đồng — prefill cây + bệnh từ kết quả chẩn đoán.
   const reportDisease = () => {
+    if (!report) return;
     navigation?.navigate?.('report', {
       crop: report.crop,
       diseaseLabel: report.disease,
+      from: 'result',
+      fromParams: { scanId },
     });
   };
 
-  const sevInfo = severityBanner(report.severity);
+  const sevInfo = severityBanner(report?.severity);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <FadeInView translateY={6} duration={200}>
       <ScreenHeader
         title="Chi tiết chẩn đoán"
         onBack={onBack}
@@ -158,9 +267,11 @@ const ResultScreen = ({ navigation, route }) => {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={isSaved ? 'Bỏ lưu báo cáo' : 'Lưu báo cáo'}
+              accessibilityState={{ disabled: saving, selected: isSaved }}
+              disabled={saving}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               onPress={onSave}
-              style={{ padding: 6 }}>
+              style={{ padding: 6, opacity: saving ? 0.5 : 1 }}>
               <Icon
                 name={isSaved ? 'bookmark' : 'bookmark_border'}
                 size={18}
@@ -178,6 +289,7 @@ const ResultScreen = ({ navigation, route }) => {
           </>
         }
       />
+      </FadeInView>
 
       <ScrollView
         contentContainerStyle={{
@@ -186,17 +298,47 @@ const ResultScreen = ({ navigation, route }) => {
           paddingHorizontal: spacing.gutter,
           gap: 14,
         }}>
+        {loading ? (
+          <Card style={styles.card} padding={20}>
+            <View style={{ alignItems: 'center', gap: 10, paddingVertical: 12 }}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={[typography.body.md, { color: colors.muted, textAlign: 'center' }]}>
+                Đang tải kết quả chẩn đoán...
+              </Text>
+            </View>
+          </Card>
+        ) : error || !report ? (
+          <Card style={styles.card} padding={16}>
+            <Text style={[typography.headline.sm, { color: colors['on-surface'] }]}>
+              Không thể tải kết quả
+            </Text>
+            <Text style={[typography.body.md, { color: colors.muted, marginTop: 6 }]}>
+              {error || 'Không tìm thấy kết quả chẩn đoán cho mẫu này.'}
+            </Text>
+            <Button
+              variant="primary"
+              onPress={retry}
+              style={{ marginTop: 12 }}
+              accessibilityLabel="Thử lại tải kết quả">
+              Thử lại
+            </Button>
+          </Card>
+        ) : (
+        <>
         {/* Leaf image viewport — only when the scan actually has a photo.
             A empty 4:3 box with floating confidence badges (độ chính xác theo
             vùng) is meaningless without pixels underneath, so we degrade to a
             single compact info row instead. */}
-        {report.image ? (
+        {report.image && !imageFailed ? (
           <View style={[styles.leafWrap, isZoomed && { overflow: 'visible' }]}>
-            <Image
+            <Animated.Image
               source={{ uri: report.image }}
-              style={[styles.leafImg, isZoomed && { transform: [{ scale: 1.4 }] }]}
+              style={[styles.leafImg, { transform: [{ scale: zoomAnim }] }]}
               resizeMode="cover"
-              onError={(e) => console.warn('Result image load error:', e.nativeEvent?.error)}
+              onError={(e) => {
+                console.warn('Result image load error:', e.nativeEvent?.error);
+                setImageFailed(true);
+              }}
             />
 
             {/* Detections — confidence badges with green border, no icons */}
@@ -229,6 +371,8 @@ const ResultScreen = ({ navigation, route }) => {
 
             {/* Zoom toggle — text only */}
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isZoomed }}
               accessibilityLabel={isZoomed ? 'Thu nhỏ ảnh' : 'Phóng to ảnh'}
               activeOpacity={0.8}
               onPress={() => setZoomed((v) => !v)}
@@ -250,7 +394,7 @@ const ResultScreen = ({ navigation, route }) => {
                 {report.crop || 'Cây trồng'} #{report.id || '-'}
               </Text>
               <Text style={[typography.body.sm, { color: colors.muted }]}>
-                Mẫu quét này không lưu ảnh lá
+                {report.image ? 'Không tải được ảnh lá của mẫu này' : 'Mẫu quét này không có ảnh lá.'}
               </Text>
             </View>
           </Card>
@@ -283,23 +427,23 @@ const ResultScreen = ({ navigation, route }) => {
           {/* Status Matrix — text + colored dot */}
           <View style={[styles.statusMatrix, { marginTop: 14 }]}>
             <View style={styles.statusCell}>
-              <View style={[styles.statusCellDot, { backgroundColor: colors['status-warning'] }]} />
+              <View style={[styles.statusCellDot, { backgroundColor: toneColor(toneForValue(report.status.spread, 'spread')) }]} />
               <Text style={[typography.body.sm, { color: colors.muted }]}>Mức độ lây lan</Text>
-              <Text style={[typography.body.md, { color: colors.primary, fontWeight: '700', marginTop: 2 }]}>
+              <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '700', marginTop: 2, textAlign: 'center' }]}>
                 {report.status.spread || 'Theo dõi'}
               </Text>
             </View>
             <View style={styles.statusCell}>
-              <View style={[styles.statusCellDot, { backgroundColor: colors.primary }]} />
+              <View style={[styles.statusCellDot, { backgroundColor: toneColor(toneForValue(report.status.stage, 'stage')) }]} />
               <Text style={[typography.body.sm, { color: colors.muted }]}>Giai đoạn</Text>
-              <Text style={[typography.body.md, { color: colors.primary, fontWeight: '700', marginTop: 2 }]}>
+              <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '700', marginTop: 2, textAlign: 'center' }]}>
                 {report.status.stage || 'Giai đoạn đầu'}
               </Text>
             </View>
             <View style={styles.statusCell}>
-              <View style={[styles.statusCellDot, { backgroundColor: colors['status-danger'] }]} />
+              <View style={[styles.statusCellDot, { backgroundColor: toneColor(toneForValue(report.status.loss, 'loss')) }]} />
               <Text style={[typography.body.sm, { color: colors.muted }]}>Thiệt hại ước tính</Text>
-              <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '700', marginTop: 2 }]}>
+              <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '700', marginTop: 2, textAlign: 'center' }]}>
                 {report.status.loss || 'Thấp'}
               </Text>
             </View>
@@ -314,8 +458,10 @@ const ResultScreen = ({ navigation, route }) => {
 
           {report.accordion.length === 0 ? (
             <Card style={styles.accordionEmpty} padding={16}>
-              <Text style={[typography.body.sm, { color: colors.muted, textAlign: 'center' }]}>
-                Đang chuẩn bị phác đồ điều trị chi tiết...
+              <Text style={[typography.body.md, { color: colors.muted, textAlign: 'center' }]}>
+                {report.severity === 'healthy'
+                  ? 'Cây khỏe — không cần phác đồ điều trị, chỉ cần theo dõi tiếp.'
+                  : 'Chưa có phác đồ điều trị chi tiết cho mẫu này.'}
               </Text>
             </Card>
           ) : (
@@ -325,6 +471,9 @@ const ResultScreen = ({ navigation, route }) => {
                 <Card key={item.id} style={styles.accordionCard} padding={0}>
                   <TouchableOpacity
                     activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isOpen }}
+                    accessibilityLabel={`${item.title}. ${item.subtitle || ''}`}
                     onPress={() => setOpen(isOpen ? null : item.id)}
                     style={styles.accordionHeader}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -351,7 +500,7 @@ const ResultScreen = ({ navigation, route }) => {
                   </TouchableOpacity>
 
                   {isOpen ? (
-                    <View style={styles.accordionContent}>
+                    <FadeInView style={styles.accordionContent} translateY={-6} duration={motionDuration.fast}>
                       {item.sections.map((s, i) => (
                         <View key={i} style={styles.accordionSection}>
                           {s.title ? (
@@ -378,7 +527,7 @@ const ResultScreen = ({ navigation, route }) => {
                           </View>
                         </View>
                       ))}
-                    </View>
+                    </FadeInView>
                   ) : null}
                 </Card>
               );
@@ -418,10 +567,13 @@ const ResultScreen = ({ navigation, route }) => {
             Báo dịch ngoài đồng
           </Button>
         </Card>
+        </>
+        )}
       </ScrollView>
 
       {/* Fixed bottom action bar — text only, no icon buttons.
           Save/bookmark action now lives in the inline title bar (avoid duplication). */}
+      {!loading && !error && report ? (
       <View style={styles.quickBar}>
         <Button
           variant="primary"
@@ -439,14 +591,15 @@ const ResultScreen = ({ navigation, route }) => {
           Chia sẻ
         </Button>
       </View>
+      ) : null}
 
       {/* Clean Toast — text only, no check_circle icon */}
       {toast.visible ? (
-        <View style={[styles.toast, shadowFlat]}>
+        <FadeInView style={[styles.toast, shadowFlat]} translateY={12} duration={motionDuration.fast}>
           <Text style={[typography.body.md, { color: colors.primary, fontWeight: '600' }]}>
             {toast.message}
           </Text>
-        </View>
+        </FadeInView>
       ) : null}
     </View>
   );
@@ -489,7 +642,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: colors['surface-overlay'],
     borderWidth: 1,
     borderColor: colors.outline,
   },
@@ -497,9 +650,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 10,
     right: 10,
-    width: 60,
-    height: 32,
-    borderRadius: 6,
+    minWidth: 72,
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     backgroundColor: colors['surface-container-low'],
     alignItems: 'center',
     justifyContent: 'center',
@@ -632,7 +786,7 @@ const styles = StyleSheet.create({
   },
   toast: {
     position: 'absolute',
-    bottom: 80 + BOTTOM_NAV_HEIGHT,
+    bottom: 96,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',

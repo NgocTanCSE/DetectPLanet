@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Frontend DTOs (Data Transfer Objects).
+ * DetectPlanet — Frontend DTOs (Data Transfer Objects).
  *
  * Single source of truth for the *shapes* of data exchanged with the AgriScan
  * API. This project ships as plain JavaScript (`jsconfig.json` enables inference

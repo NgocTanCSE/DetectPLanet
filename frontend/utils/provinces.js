@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — 34 đơn vị hành chính cấp tỉnh (sau sáp nhập 12/6/2025).
+ * DetectPlanet — 34 đơn vị hành chính cấp tỉnh (sau sáp nhập 12/6/2025).
  * Người dùng chọn tỉnh để nhận cảnh báo dịch bệnh theo khu vực.
  *
  * Giữ đồng bộ với api/services/provinces.php.

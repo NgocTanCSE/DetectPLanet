@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Từ điển cây trồng / dịch hại cho tin chính thức (GĐ3).
+ * DetectPlanet — Từ điển cây trồng / dịch hại cho tin chính thức (GĐ3).
  *
  * Mục tiêu: từ tiêu đề + nội dung bài báo, rút ra (tỉnh, cây, bệnh, mức độ)
  * một cách thận trọng. Không đoán bừa: không khớp từ điển thì để trống và

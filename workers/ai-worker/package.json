@@ -2,13 +2,15 @@
   "name": "ai-worker",
   "version": "1.0.0",
   "license": "Apache-2.0",
-  "description": "AgriScan AI — Cloudflare Workers AI inference (plant disease diagnosis + chat)",
+  "description": "DetectPlanet — Cloudflare Workers AI inference (plant disease diagnosis + chat)",
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy:staging": "wrangler deploy --env staging",
     "deploy:prod": "wrangler deploy --env production",
     "deploy": "wrangler deploy",
-    "typecheck": "wrangler typegen"
+    "typecheck": "wrangler typegen",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

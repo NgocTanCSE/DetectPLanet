@@ -2,15 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ─────────────────────────────────────────────────────────────────────────
-# AgriScan AI — Production SSL Overlay
+# DetectPlanet — Production SSL Overlay
 #
 # Extends docker-compose.yml with HTTPS (SSL termination).
 # Mounts a production nginx config + Let's Encrypt certs at runtime.
 #
-# Usage:
+# Usage (Docker Compose >= 2.24 để hỗ trợ tag !reset):
 #   docker compose \
 #     -f docker-compose.yml \
 #     -f docker-compose.prod.yml up --build -d
+#
+# Trong production:
+#   - Chỉ nginx (web) expose port 80/443 ra host.
+#   - PostgreSQL và API chỉ giao tiếp trong mạng nội bộ Docker.
+#   - Bắt buộc đặt DB_PASS mạnh trong .env (không dùng mặc định postgres).
+#   - Build web tĩnh (tuỳ chọn): dự án hiện KHÔNG có web app (đã bỏ Expo web),
+#     nên volume `web_static` mặc định rỗng; nginx vẫn proxy API qua
+#     /detectplanet_api/ và /uploads/. Nếu có bản web build, mount vào
+#     /usr/share/nginx/html (xem comment service `web`).
 #
 # Before deploying:
 #   - Set NGINX_HOST in .env (your domain, e.g. agriscan.ai)
@@ -20,6 +29,24 @@
 #     OR use Cloudflare Tunnel for automatic SSL
 # ─────────────────────────────────────────────────────────────────────────
 services:
+  # Không expose DB ra host trong production (override ports của base compose).
+  postgres:
+    environment:
+      POSTGRES_DB: ${DB_NAME:-agriscan}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASS:?DB_PASS must be set in .env for production}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      PGTZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports: !reset []
+
+  # API chỉ được truy cập qua nginx; không publish 887/1887 ra host.
+  api:
+    environment:
+      DB_PASS: ${DB_PASS:?DB_PASS must be set in .env for production}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      # Production bật auth nếu muốn; đặt REQUIRE_AUTH=true trong .env.
+    ports: !reset []
+
   web:
     image: nginx:alpine
     container_name: agriscan-web
@@ -32,7 +59,11 @@ services:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       # Mount SSL certificates (Let's Encrypt or self-signed)
       - ./nginx/certs:/etc/nginx/certs:ro
-      # Static assets (Expo web build) — if you have a web build
-      - ./web-build:/usr/share/nginx/html:ro
+      # Static web (tuỳ chọn). Tránh bind-mount ./web-build khi thư mục chưa
+      # tồn tại; dùng named volume rỗng và có thể mount bản web build vào đây.
+      - web_static:/usr/share/nginx/html:ro
     depends_on:
-      api: { condition: service_started }
+      api: { condition: service_healthy, required: false }
+
+volumes:
+  web_static:

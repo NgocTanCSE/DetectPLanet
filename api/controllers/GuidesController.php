@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Guides controller.
+ * DetectPlanet — Guides controller.
  * GET /guides
  */
 

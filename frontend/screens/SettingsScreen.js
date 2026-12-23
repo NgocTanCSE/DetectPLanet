@@ -4,7 +4,7 @@
  */
 
 /**
- * SettingsScreen — AgriScan AI account + app settings (Minimalist Redesign)
+ * SettingsScreen — DetectPlanet account + app settings (Minimalist Redesign)
  *
  * Shows the signed-in Google account (when available), the API endpoint in
  * use, the app version, and a logout action. Vector icons from icons.js
@@ -18,7 +18,9 @@ import { colors, typography, spacing } from '../utils/theme';
 import { BOTTOM_NAV_HEIGHT } from '../components/layout/BottomNav';
 import Icon from '../icons';
 import { getCurrentUser, logout, onAuthStateChanged, openGoogleLogin, finishGoogleLogin, googleErrorHint } from '../services/auth';
+import { API_BASE_URL } from '../services/api';
 import { Card, Avatar, Button, SectionHeader, ScreenHeader } from '../components';
+import { FadeInView } from '../components/motion';
 
 let APP_VERSION = '1.0.0';
 try {
@@ -85,10 +87,13 @@ const NavRow = ({ icon, label, hint, onPress, divider = true }) => (
 
 const SettingsScreen = ({ navigation }) => {
   const [user, setUser] = useState(getCurrentUser());
+  const [loggingIn, setLoggingIn] = useState(false);
 
   useEffect(() => onAuthStateChanged((u) => setUser(u)), []);
 
   const handleLogin = async () => {
+    if (loggingIn) return;
+    setLoggingIn(true);
     try {
       const result = await openGoogleLogin();
       await finishGoogleLogin(result);
@@ -97,8 +102,10 @@ const SettingsScreen = ({ navigation }) => {
       Alert.alert(
         'Đăng nhập chưa hoàn tất',
         (err.message || 'Không thể đăng nhập bằng Google.') + (hint ? '\n\n' + hint : ''),
-        [{ text: 'Đồng ý' }]
+        [{ text: 'Đã hiểu' }]
       );
+    } finally {
+      setLoggingIn(false);
     }
   };
 
@@ -117,7 +124,7 @@ const SettingsScreen = ({ navigation }) => {
   const handleShare = async () => {
     try {
       await Share.share({
-        message: 'AgriScan AI — ứng dụng chẩn đoán bệnh cây trồng. https://agriscan.ai',
+        message: 'DetectPlanet — ứng dụng chẩn đoán bệnh cây trồng.',
       });
     } catch {
       /* người dùng huỷ chia sẻ */
@@ -127,13 +134,15 @@ const SettingsScreen = ({ navigation }) => {
   const handleLogout = () => {
     Alert.alert('Đăng xuất', 'Bạn có chắc muốn đăng xuất?', [
       { text: 'Hủy', style: 'cancel' },
-      { text: 'Đăng xuất', style: 'destructive', onPress: () => logout() },
+      { text: 'Đăng xuất', style: 'destructive', onPress: () => { Promise.resolve(logout()).catch(() => {}); } },
     ]);
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScreenHeader title="Cài đặt" onBack={() => navigation?.navigate?.('home')} />
+      <FadeInView translateY={6} duration={200}>
+        <ScreenHeader title="Cài đặt" onBack={() => navigation?.navigate?.('home')} />
+      </FadeInView>
       <ScrollView
         contentContainerStyle={{
           paddingTop: spacing['space-lg'],
@@ -142,7 +151,7 @@ const SettingsScreen = ({ navigation }) => {
           gap: spacing['space-md'],
         }}>
         {/* Account card */}
-        <Card style={styles.card} padding={20}>
+        <FadeInView key="card0" delay={Math.min(0, 6) * 55} translateY={10} duration={240}><Card style={styles.card} padding={20}>
           <SectionHeader title="Tài khoản" />
           {user ? (
             <>
@@ -161,6 +170,7 @@ const SettingsScreen = ({ navigation }) => {
                 variant="outline"
                 onPress={handleLogout}
                 style={styles.dangerBtn}
+                textStyle={styles.dangerBtnText}
                 accessibilityLabel="Đăng xuất">
                 Đăng xuất
               </Button>
@@ -170,15 +180,21 @@ const SettingsScreen = ({ navigation }) => {
               <Text style={[typography.body.md, { color: colors.muted, marginTop: 12 }]}>
                 Đăng nhập bằng Google để đồng bộ nhật ký chẩn đoán giữa các thiết bị.
               </Text>
-              <Button variant="primary" onPress={handleLogin} style={styles.primaryBtn} accessibilityLabel="Đăng nhập bằng Google">
-                Đăng nhập bằng Google
+              <Button
+                variant="primary"
+                onPress={handleLogin}
+                loading={loggingIn}
+                disabled={loggingIn}
+                style={styles.primaryBtn}
+                accessibilityLabel="Đăng nhập bằng Google">
+                {loggingIn ? 'Đang đăng nhập...' : 'Đăng nhập bằng Google'}
               </Button>
             </>
           )}
-        </Card>
+        </Card></FadeInView>
 
         {/* Utilities card — Lịch sử / Cảnh báo / Cẩm nang */}
-        <Card style={styles.card} padding={20}>
+        <FadeInView key="card1" delay={Math.min(1, 6) * 55} translateY={10} duration={240}><Card style={styles.card} padding={20}>
           <SectionHeader title="Tiện ích" subtitle="Lịch sử quét, cảnh báo mùa vụ và cẩm nang xử lý" />
           <View style={{ marginTop: 8 }}>
             <NavRow
@@ -202,15 +218,15 @@ const SettingsScreen = ({ navigation }) => {
             <NavRow
               icon="share"
               label="Chia sẻ ứng dụng"
-              hint="Gửi AgriScan AI cho người khác"
+              hint="Gửi DetectPlanet cho người khác"
               divider={false}
               onPress={handleShare}
             />
           </View>
-        </Card>
+        </Card></FadeInView>
 
         {/* Support contacts card */}
-        <Card style={styles.card} padding={20}>
+        <FadeInView key="card2" delay={Math.min(2, 6) * 55} translateY={10} duration={240}><Card style={styles.card} padding={20}>
           <SectionHeader title="Hỗ trợ & tư vấn" subtitle="Gọi trực tiếp cơ quan nông nghiệp" />
           <View style={{ marginTop: 8 }}>
             {SUPPORT_CONTACTS.map((c, i) => (
@@ -240,10 +256,10 @@ const SettingsScreen = ({ navigation }) => {
               </TouchableOpacity>
             ))}
           </View>
-        </Card>
+        </Card></FadeInView>
 
         {/* App info card */}
-        <Card style={styles.card} padding={20}>
+        <FadeInView key="card3" delay={Math.min(3, 6) * 55} translateY={10} duration={240}><Card style={styles.card} padding={20}>
           <SectionHeader title="Ứng dụng" />
           <View style={styles.infoRow}>
             <Text style={[typography.body.md, { color: colors.muted, flex: 1 }]}>Phiên bản</Text>
@@ -251,16 +267,25 @@ const SettingsScreen = ({ navigation }) => {
               v{APP_VERSION} ({Platform.OS})
             </Text>
           </View>
-        </Card>
+          <View style={styles.infoRow}>
+            <Text style={[typography.body.md, { color: colors.muted, flex: 1 }]}>Máy chủ API</Text>
+            <Text
+              style={[typography.body.sm, { color: colors['on-surface'], fontWeight: '500', flexShrink: 1, textAlign: 'right' }]}
+              numberOfLines={2}
+              selectable>
+              {API_BASE_URL}
+            </Text>
+          </View>
+        </Card></FadeInView>
 
         {/* About card */}
-        <Card style={styles.card} padding={20}>
+        <FadeInView key="card4" delay={Math.min(4, 6) * 55} translateY={10} duration={240}><Card style={styles.card} padding={20}>
           <SectionHeader title="Giới thiệu" />
           <Text style={[typography.body.md, { color: colors['on-surface-variant'], marginTop: 12, lineHeight: 22 }]}>
             Nhận diện sớm bệnh trên lá cây qua ảnh chụp. Kết quả là ước tính từ AI — nên tham khảo
             thêm kỹ sư nông nghiệp trước khi phun thuốc.
           </Text>
-        </Card>
+        </Card></FadeInView>
       </ScrollView>
     </View>
   );
@@ -273,6 +298,10 @@ const styles = StyleSheet.create({
   dangerBtn: {
     marginTop: 16,
     backgroundColor: colors['error-container'],
+    borderColor: colors['error-container'],
+  },
+  dangerBtnText: {
+    color: colors['on-error-container'],
   },
   primaryBtn: {
     marginTop: 16,

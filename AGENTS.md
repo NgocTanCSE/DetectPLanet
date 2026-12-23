@@ -1,4 +1,4 @@
-# Project Guide: AgriScan AI (React Native CLI)
+# Project Guide: DetectPlanet (React Native CLI)
 
 This project has been **migrated from Expo Go (SDK 57) to pure React Native CLI**.
 Expo SDK is fully removed — no `expo*` packages remain in `package.json`.
@@ -7,23 +7,59 @@ Expo SDK is fully removed — no `expo*` packages remain in `package.json`.
 - Main docs: https://reactnative.dev/
 - Android setup: https://reactnative.dev/docs/environment-setup
 - AppRegistry: https://reactnative.dev/docs/appregistry
-- react-native-web: https://github.com/necolas/react-native-web
 - react-native-image-picker: https://github.com/react-native-image-picker/react-native-image-picker
 - react-native-encrypted-storage: https://github.com/emeraldsanto/react-native-encrypted-storage
 
+> Web bundle/E2E/Playwright đã bỏ cùng Expo migration (không còn `react-native-web`, script
+> `web:bundle`/`web:serve`/`e2e`, hay test Playwright). Không dùng `eas.json`/EAS nữa.
+
 ## Build commands
 ```bash
-npm start                  # Metro dev server
+npm start                  # Metro dev server (app người dùng, cổng 8081)
 npm run android            # Run on connected emulator/device
 npm run android:reverse    # adb reverse 8081 (Metro) + 1887 (Google OAuth relay)
 npm run android:release    # Local production APK (build only, does not install)
 npm run android:install    # Build APK + adb install -r
-npm run validate           # Module + render validation (19/19, 14/14)
-npm run web:bundle         # Bundle for web E2E
-npm run web:serve          # Serve web on :8081
-npm run e2e                # Playwright E2E (17 tests)
-npx eas-cli build --platform android --profile production   # EAS cloud (needs Expo account)
+npm run check:name         # Kiểm tra app.json name khớp MainActivity.getMainComponentName()
 ```
+
+App admin là dự án RN CLI riêng trong `frontend_admin/` (xem mục riêng bên dưới; Metro cổng 8082,
+`npm run validate`, `npm run bundle:check`).
+
+## Kiểm tra tĩnh & CI
+```bash
+npm run verify                      # scripts/verify-static.sh (offline, không cần DB/Docker)
+node scripts/check-contracts.js     # đối chiếu route api/router.php <-> endpoint FE
+```
+`verify` kiểm tra parse `package.json`, `bash -n` (gồm `db/migrations/run.sh`), `node --check`,
+admin validate, XML manifest, `check-contracts.js`, `check-env.js` (`api getenv` <-> `.env.example`),
+`check-secrets.js` (quét secret thô), `db/validate_seed.js` (nếu có) và worker tests
+(`node --test workers/ai-worker/test/*.test.js`); báo thiếu route rõ ràng -> exit 1.
+CI `.github/workflows/ci.yml` chạy các bước này (gồm worker tests) + setup PHP 8.2 +
+`php -l` toàn bộ `api/**/*.php`. Vận hành backup/restore & production: `docs/OPERATIONS.md`.
+
+### Release signing (cả 2 app)
+- Không commit keystore/password. Copy `android/keystore.properties.example` →
+  `android/keystore.properties` (gitignored) rồi điền `storeFile`, `storePassword`, `keyAlias`,
+  `keyPassword`, hoặc đặt env `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`,
+  `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`.
+- App admin dùng file mẫu tương ứng: `frontend_admin/android/keystore.properties.example`.
+- Không có cấu hình release → Gradle fallback `debug.keystore` kèm cảnh báo; chỉ dùng nội bộ/dev,
+  **không phát hành Play Store**. Release APK ký debug key không thể cập nhật nếu sau này đổi khoá.
+- `minifyEnabled`/R8 đang tắt (`enableProguardInReleaseBuilds = false`) vì chưa có bước test APK
+  thực tế với keep rule của react-native-config/encrypted-storage; bật sau khi kiểm thử kỹ.
+
+## Schema & worker & tests
+- Schema hiện tại **version 3** (`api/services/schema.php`); DB cũ chạy migration idempotent
+  `./db/migrations/run.sh` (001 → 002), kiểm tra `SELECT version, name, applied_at FROM schema_migrations ORDER BY version;`.
+- Worker `workers/ai-worker`: deploy cần `CLOUDFLARE_ACCOUNT_ID` từ env (không hardcode),
+  secret `AI_SHARED_SECRET` (`npx wrangler secret put AI_SHARED_SECRET --env production`),
+  `ALLOW_INSECURE_AUTH="false"`, `IMAGE_URI_ALLOWLIST=""` mặc định; PHP nối worker dùng
+  `AI_ENDPOINT`/`CHAT_ENDPOINT` + `AI_BEARER` trùng `AI_SHARED_SECRET`. Chi tiết:
+  `docs/OPERATIONS.md`.
+- Tests: `cd workers/ai-worker && npm test` (node --test, 31 tests); PHP
+  `docker exec agriscan-api php /var/www/html/tests/run.php` (exit 2 nếu skip DB trừ
+  `ALLOW_SKIP_DB=1`). `npm run verify` hiện 20 checks offline (gồm worker tests, 31/31 pass).
 
 ## Background jobs (cảnh báo dịch bệnh)
 
@@ -145,26 +181,36 @@ nhận 403). Admin thấy email để chống spam, không hiển thị cho ngư
 **Đăng nhập:** mặc định app mở thẳng Trang chủ và cho dùng như khách; người dùng đăng nhập
 Google trong **Cài đặt** khi muốn đồng bộ nhật ký / gửi báo dịch. Đặt `REQUIRE_LOGIN=true`
 để chặn ở màn Login ngay khi mở, và `REQUIRE_AUTH=true` để backend đòi Bearer token.
-Cả hai đọc lúc chạy — đổi xong chỉ cần reload Metro (backend cần `docker compose up -d api`).
+Backend đọc env lúc chạy (`docker compose up -d api` sau khi đổi `.env`); biến của app
+(`API_URL`, `REQUIRE_LOGIN`, `GOOGLE_*`…) được `react-native-config` nhúng lúc build nên
+phải rebuild debug/release APK (hoặc build lại qua Gradle) khi thay đổi.
 
-**Google OAuth trên emulator/máy thật:** `GOOGLE_REDIRECT_URI` được ghim thành
-`http://localhost:1887/auth/google/callback` (đúng URI đã đăng ký trong Google Console).
+**Google OAuth trên emulator/máy thật:** `GOOGLE_REDIRECT_URI` để trống trong `.env.example`
+và docker-compose (`${GOOGLE_REDIRECT_URI:-}`) — API tự suy ra
+`http(s)://<Host>/auth/google/callback` từ request (xem `api/controllers/AuthController.php`).
+App dev mở flow qua `http://localhost:1887/auth/google/start` nên callback thực tế là
+`http://localhost:1887/auth/google/callback`; URI này phải được đăng ký trong Google Console.
 Cần `adb reverse tcp:1887 tcp:1887` (và `tcp:8081` cho Metro); cổng 887 không reverse được
-vì dưới 1024. Nếu Google báo `Error 400: redirect_uri_mismatch`, kiểm tra lại 2 điều này.
+vì dưới 1024. Production đặt `GOOGLE_REDIRECT_URI=https://<domain>/auth/google/callback` hoặc
+để trống nếu Host/`X-Forwarded-Proto` từ nginx đã đúng. KHÔNG dùng custom scheme
+`com.agriscan.ai://auth` cho OAuth client "Web application". Nếu Google báo
+`Error 400: redirect_uri_mismatch`, kiểm tra lại URI đã đăng ký và `adb reverse`.
 
 ## App quản trị (frontend_admin) — **React Native CLI (APK Android riêng)**
 
 Bảng điều khiển nội bộ riêng, **React Native CLI 0.86** (dùng chung DB + API với app người dùng).
-Tên hiển thị: **AgriScan Admin**, package: `com.agriscan.admin`.
+Tên hiển thị: **DetectPlanet Admin**, package: `com.agriscan.admin`.
 Không có màn đăng nhập: mọi request gửi `X-Admin-Token` từ `EncryptedStorage` (cấu hình qua màn Cài đặt).
 
 ```bash
 cd frontend_admin
-npm install
-npm run android            # Cài debug APK + Metro (cổng 8081)
-npm run android:reverse    # adb reverse tcp:8081 tcp:8081
+npm install                # lưu ý: hiện chưa có package-lock.json trong repo
+npm run start              # Metro cổng 8082 (hoặc để npm run android tự chạy)
+npm run android            # Cài debug APK + Metro cổng 8082
+npm run android:reverse    # adb reverse tcp:8082 tcp:8082
 npm run android:release    # Build APK release (android/app/build/outputs/apk/release/app-release.apk)
 npm run bundle:check       # Validate JS bundle
+npm run validate           # Module + export validation (script scripts/validate.js)
 ```
 
 Màn hình: Dashboard, Nhật ký quét, Người dùng, Cẩm nang, Cảnh báo, Báo cáo cộng đồng,
@@ -190,7 +236,10 @@ Lưu ý vận hành:
 
 - Token lưu trong `EncryptedStorage` thiết bị; APK release nhúng token build-time từ `frontend_admin/.env` (đọc qua `react-native-config`).
 - Xoá người dùng là xoá mềm (`deleted_at`, `status='deleted'`), khôi phục được; tài khoản
-  bị khoá/xoá nhận 403 khi gọi API.
+  bị khoá/xoá nhận 403 khi gọi API. (Không có hard delete người dùng qua API admin.)
+- Release signing: dùng `frontend_admin/android/keystore.properties` (mẫu trong
+  `keystore.properties.example`) hoặc env `RELEASE_*`; thiếu cấu hình sẽ fallback debug kèm cảnh báo.
+- Manifest admin cũng ghi cứng `android:usesCleartextTraffic="true"` (giống app người dùng).
 - Sửa PHP phải `docker compose up -d --build api scheduler` (image không bind mount).
 - Emulator: API base mặc định `http://10.0.2.2:887`; máy thật đổi trong Cài đặt → IP LAN máy chủ.
 - Chỉ cài song song app người dùng (`com.agriscan.ai`) — không xung đột.
@@ -241,16 +290,22 @@ npm run android:reverse        # 8081 (Metro) + 1887 (Google OAuth relay)
 ```
 
 **3. APK release mở lên nhưng mọi dữ liệu trống (`Chưa có dữ liệu`), không có request nào
-tới API.** Nguyên nhân: plugin Gradle của RN 0.86 ép
+tới API.** Nguyên nhân trước đây: plugin Gradle của RN 0.86 ép
 `manifestPlaceholders["usesCleartextTraffic"]="false"` cho **mọi** build release, nên
-placeholder cũ trong `AndroidManifest.xml` làm release chặn toàn bộ HTTP tới
-`10.0.2.2:887`. Manifest giờ ghi cứng `android:usesCleartextTraffic="true"` — **đừng**
+placeholder `${usesCleartextTraffic}` trong `AndroidManifest.xml` làm release chặn toàn bộ
+HTTP tới `10.0.2.2:887`. Hiện **cả hai** manifest (`android/` và `frontend_admin/android/`)
+đã ghi cứng `android:usesCleartextTraffic="true"` và không còn dùng placeholder — **đừng**
 đổi lại thành `${usesCleartextTraffic}`. Khi backend có domain HTTPS thì thay bằng
-`network_security_config`.
+`network_security_config` (chỉ cho phép cleartext với host dev nếu muốn siết bảo mật).
 
 **4. `npm run android:release` chỉ build APK, KHÔNG cài.** Dùng:
 
 ```bash
 npm run android:install        # build + adb install -r
 ```
+
+**5. Thay đổi DB trong `.env` không có tác dụng / API lỗi kết nối.** `docker-compose.yml`
+dùng chung `DB_NAME`/`DB_USER`/`DB_PASS` cho cả container `postgres` và `api`; sau khi sửa
+`.env` phải `docker compose up -d` (và `docker compose down -v` nếu muốn init lại schema trên
+volume cũ — lệnh này xoá dữ liệu).
 

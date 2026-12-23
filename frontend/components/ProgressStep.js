@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — ProgressStep component
+ * DetectPlanet — ProgressStep component
  *
  * Bước đánh số trong quy trình chẩn đoán, không dùng icon sci-fi.
  */

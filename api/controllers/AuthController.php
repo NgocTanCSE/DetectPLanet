@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Auth controller.
+ * DetectPlanet — Auth controller.
  * GET /auth/me, POST /auth/google, POST /auth/logout
  */
 
@@ -34,28 +34,33 @@ class AuthController {
         }
     }
 
+    /** Read session token from Authorization: Bearer or X-Auth-Token. */
+    private function requestSessionToken() {
+        $token = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
+        if (preg_match('/^Bearer\s+(.+)$/i', $token, $m)) {
+            return trim($m[1]);
+        }
+        return trim((string) ($_SERVER['HTTP_X_AUTH_TOKEN'] ?? ''));
+    }
+
     private function handleMe() {
         global $pdo;
         $pdo = requireDb();
-        $token = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-        if (preg_match('/^Bearer\s+(.+)$/i', $token, $m)) {
-            $token = trim($m[1]);
-        } else {
-            $token = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';
-        }
+        $token = $this->requestSessionToken();
         if (!$token) {
             sendJson(['error' => 'No session token'], 401);
             return;
         }
+        $hash = hash('sha256', $token);
 
         $stmt = $pdo->prepare("
             SELECT u.id, u.email, u.name, u.avatar, u.status, u.deleted_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
-            WHERE s.id = ? AND s.expires_at > NOW()
+            WHERE (s.id = ? OR s.id = ?) AND s.expires_at > NOW()
             LIMIT 1
         ");
-        $stmt->execute([$token]);
+        $stmt->execute([$token, $hash]);
         $user = $stmt->fetch();
 
         if (!$user) {
@@ -64,7 +69,7 @@ class AuthController {
         }
 
         if (!empty($user['deleted_at']) || ($user['status'] ?? 'active') === 'suspended') {
-            $pdo->prepare("DELETE FROM sessions WHERE id = ?")->execute([$token]);
+            $pdo->prepare("DELETE FROM sessions WHERE id IN (?, ?)")->execute([$token, $hash]);
             sendJson([
                 'error'   => 'account_suspended',
                 'message' => !empty($user['deleted_at'])
@@ -74,6 +79,7 @@ class AuthController {
             return;
         }
 
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         sendJson([
             'user' => [
                 'email'  => $user['email'],
@@ -86,7 +92,7 @@ class AuthController {
 
     private function handleGoogle() {
         global $pdo, $GOOGLE;
-        $rlKey = (($_SERVER['REMOTE_ADDR'] ?? 'unknown') . ':authgoogle');
+        $rlKey = (clientIp() . ':authgoogle');
         if (!rateLimit($rlKey)) {
             sendJson([
                 'error'   => 'Rate limit exceeded',
@@ -96,28 +102,38 @@ class AuthController {
         }
 
         $pdo = requireDb();
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
         $code = $body['code'] ?? '';
-        if (!$code) {
+        if (!is_string($code) || trim($code) === '') {
             sendJson(['error' => 'missing authorization code'], 400);
             return;
         }
+        $code = trim($code);
 
         try {
-            $session = $this->googleExchange($code, $GOOGLE['redirect_uri']);
-        } catch (Exception $e) {
+            $session = $this->googleExchange($code, $this->callbackUrl());
+        } catch (Throwable $e) {
             $message = $e->getMessage();
-            $suspended = strpos($message, 'ACCOUNT_SUSPENDED:') === 0;
-            if ($suspended) {
-                $message = substr($message, strlen('ACCOUNT_SUSPENDED:'));
+            if (strpos($message, 'ACCOUNT_SUSPENDED:') === 0) {
+                sendJson([
+                    'error'   => 'account_suspended',
+                    'message' => 'Tài khoản đã bị khóa hoặc xóa. Vui lòng liên hệ quản trị viên.',
+                ], 403);
+                return;
+            }
+            error_log('[auth.google] login failed: ' . $message);
+            $safe = 'Đăng nhập Google thất bại. Vui lòng thử lại sau.';
+            if (strpos($message, 'CONFIG:') === 0) {
+                $safe = 'Máy chủ chưa cấu hình đăng nhập Google.';
             }
             sendJson([
-                'error'   => $suspended ? 'account_suspended' : 'Google token exchange failed',
-                'message' => $message,
-            ], $suspended ? 403 : 502);
+                'error'   => 'Google token exchange failed',
+                'message' => $safe,
+            ], 502);
             return;
         }
 
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         sendJson($session);
     }
 
@@ -131,12 +147,24 @@ class AuthController {
      */
     private function handleGoogleStart() {
         global $GOOGLE;
+        if (!rateLimit('authstart:' . clientIp(), 60, 60)) {
+            http_response_code(429);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'Quá nhiều yêu cầu đăng nhập. Vui lòng thử lại sau.';
+            exit;
+        }
         if ($GOOGLE['client_id'] === '') {
             $this->failBrowser('Server chưa cấu hình GOOGLE_CLIENT_ID.');
             return;
         }
 
-        $redirect = $this->callbackUrl();
+        try {
+            $redirect = $this->callbackUrl();
+        } catch (Throwable $e) {
+            error_log('[auth.google.start] config: ' . $e->getMessage());
+            $this->failBrowser('Cấu hình đăng nhập Google chưa hợp lệ (cần HTTPS ở production).');
+            return;
+        }
         $state = $this->signState();
         $url = 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
             'client_id'     => $GOOGLE['client_id'],
@@ -159,10 +187,18 @@ class AuthController {
      */
     private function handleGoogleCallback() {
         global $GOOGLE;
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Referrer-Policy: no-referrer');
+
+        if (!rateLimit('authcallback:' . clientIp(), 120, 60)) {
+            $this->deepLinkBack(['error' => 'rate_limited']);
+            return;
+        }
 
         $error = $_GET['error'] ?? '';
         if ($error !== '') {
-            $this->deepLinkBack(['error' => $error, 'error_description' => $_GET['error_description'] ?? $error]);
+            $desc = mb_substr((string) ($_GET['error_description'] ?? $error), 0, 200);
+            $this->deepLinkBack(['error' => (string) $error, 'error_description' => $desc]);
             return;
         }
 
@@ -179,8 +215,9 @@ class AuthController {
 
         try {
             $session = $this->googleExchange($code, $this->callbackUrl());
-        } catch (Exception $e) {
-            $this->deepLinkBack(['error' => 'exchange_failed', 'error_description' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            error_log('[auth.callback] exchange failed: ' . $e->getMessage());
+            $this->deepLinkBack(['error' => 'exchange_failed']);
             return;
         }
 
@@ -190,16 +227,31 @@ class AuthController {
     /** Public URL Google must call back (must match Google Cloud Console). */
     private function callbackUrl() {
         global $GOOGLE;
-        if (preg_match('#^https?://#i', (string) $GOOGLE['redirect_uri'])) {
-            return $GOOGLE['redirect_uri'];
+        $configured = (string) $GOOGLE['redirect_uri'];
+        if (preg_match('#^https?://#i', $configured)) {
+            $final = $configured;
+        } else {
+            $final = publicBaseUrl() . '/auth/google/callback';
         }
-        $host  = $_SERVER['HTTP_HOST'] ?? 'localhost:887';
-        $proto = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-                  || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') ? 'https' : 'http';
-        return $proto . '://' . $host . '/auth/google/callback';
+        $parts = parse_url($final);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = (string) ($parts['host'] ?? '');
+        // HTTP chỉ chấp nhận cho dev/localhost; production bắt buộc HTTPS.
+        if ($scheme !== 'https' && !$this->isLocalOAuthHost($host)) {
+            throw new Exception('CONFIG:GOOGLE_REDIRECT_URI phải dùng HTTPS ở production.');
+        }
+        return $final;
+    }
+
+    private function isLocalOAuthHost($host) {
+        $h = strtolower(trim((string) $host, '[]'));
+        return in_array($h, ['localhost', '127.0.0.1', '::1', '10.0.2.2'], true);
     }
 
     private function deepLinkBack(array $params) {
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Referrer-Policy: no-referrer');
+        header('Pragma: no-cache');
         $url = self::APP_DEEP_LINK . '?' . http_build_query($params);
         header('Location: ' . $url, true, 302);
         exit;
@@ -241,7 +293,7 @@ class AuthController {
         global $pdo, $GOOGLE;
 
         if ($GOOGLE['client_id'] === '' || $GOOGLE['client_secret'] === '') {
-            throw new Exception('Server chưa cấu hình GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET.');
+            throw new Exception('CONFIG:Server chưa cấu hình GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET.');
         }
 
         $tokenResp = @file_get_contents('https://oauth2.googleapis.com/token', false, stream_context_create([
@@ -279,8 +331,20 @@ class AuthController {
         if (!isset($payload['sub'], $payload['email'])) {
             throw new Exception('Google token thiếu thông tin người dùng.');
         }
-        if (isset($payload['aud']) && $payload['aud'] !== $GOOGLE['client_id']) {
+        if (($payload['aud'] ?? '') !== $GOOGLE['client_id']) {
             throw new Exception('Token không thuộc client_id đã cấu hình.');
+        }
+        $iss = (string) ($payload['iss'] ?? '');
+        if (!in_array($iss, ['accounts.google.com', 'https://accounts.google.com'], true)) {
+            throw new Exception('Token không đúng issuer.');
+        }
+        $exp = $payload['exp'] ?? null;
+        if ($exp === null || !is_numeric($exp) || (int) $exp <= time()) {
+            throw new Exception('Token đã hết hạn.');
+        }
+        $emailVerified = $payload['email_verified'] ?? null;
+        if (!($emailVerified === true || $emailVerified === 'true' || $emailVerified === 1 || $emailVerified === '1')) {
+            throw new Exception('Email Google chưa được xác minh.');
         }
 
         $googleId = $payload['sub'];
@@ -311,9 +375,10 @@ class AuthController {
         }
 
         $token = bin2hex(random_bytes(32));
+        $storedToken = hash('sha256', $token);
         $expiresAt = date('Y-m-d H:i:s', time() + 86400 * 7);
         $stmt = $pdo->prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)");
-        $stmt->execute([$token, $userId, $expiresAt]);
+        $stmt->execute([$storedToken, $userId, $expiresAt]);
 
         return [
             'token' => $token,
@@ -324,15 +389,10 @@ class AuthController {
     private function handleLogout() {
         global $pdo;
         $pdo = requireDb();
-        $token = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-        if (preg_match('/^Bearer\s+(.+)$/i', $token, $m)) {
-            $token = trim($m[1]);
-        } else {
-            $token = '';
-        }
+        $token = $this->requestSessionToken();
         if ($token) {
-            $stmt = $pdo->prepare("DELETE FROM sessions WHERE id=?");
-            $stmt->execute([$token]);
+            $hash = hash('sha256', $token);
+            $pdo->prepare("DELETE FROM sessions WHERE id IN (?, ?)")->execute([$token, $hash]);
         }
         sendJson(['ok' => true]);
     }

@@ -21,7 +21,7 @@ import { getApiBase } from '../api/client';
 export const NAV_GROUPS = [
   {
     title: 'Tổng quan',
-    items: [{ name: 'Dashboard', label: 'Dashboard', icon: 'analytics' }],
+    items: [{ name: 'Dashboard', label: 'Tổng quan', icon: 'analytics' }],
   },
   {
     title: 'Dữ liệu',
@@ -90,7 +90,12 @@ export default function Drawer({ open, current, onClose, onNavigate }) {
   return (
     <View pointerEvents={open ? 'auto' : 'none'} style={StyleSheet.absoluteFill}>
       <Animated.View style={[styles.backdrop, { opacity }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Đóng menu"
+        />
       </Animated.View>
 
       <Animated.View
@@ -108,7 +113,7 @@ export default function Drawer({ open, current, onClose, onNavigate }) {
             <Icon name="eco" size={20} color={colors.white} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.brandTitle}>AgriScan Admin</Text>
+            <Text style={styles.brandTitle}>DetectPlanet Admin</Text>
             <Text style={styles.brandSub}>Quản trị nội bộ</Text>
           </View>
         </View>
@@ -123,6 +128,9 @@ export default function Drawer({ open, current, onClose, onNavigate }) {
                   <Pressable
                     key={item.name}
                     onPress={() => onNavigate(item.name)}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                    accessibilityState={{ selected: active }}
                     style={({ pressed }) => [
                       styles.item,
                       active && styles.itemActive,
@@ -159,7 +167,7 @@ export default function Drawer({ open, current, onClose, onNavigate }) {
 const styles = StyleSheet.create({
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: colors.overlay,
   },
   drawer: {
     position: 'absolute',
@@ -206,9 +214,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderRadius: radius.md,
     marginBottom: 1,
+    minHeight: 44,
   },
   itemActive: { backgroundColor: colors.primarySoft },
   itemText: { flex: 1, fontFamily: font.medium, fontSize: 12.5, color: colors.textSecondary },

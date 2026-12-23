@@ -1,24 +1,26 @@
-# AgriScan Admin — React Native CLI (APK Android riêng)
+# DetectPlanet Admin — React Native CLI (APK Android riêng)
 
-App quản trị nội bộ cho AgriScan AI. **Không phải web app** — đây là dự án React Native CLI độc lập, build ra APK Android cài song song với app người dùng.
+App quản trị nội bộ cho DetectPlanet. **Không phải web app** — đây là dự án React Native CLI độc lập, build ra APK Android cài song song với app người dùng.
 
 ## Thông tin cơ bản
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Tên hiển thị | AgriScan Admin |
+| Tên hiển thị | DetectPlanet Admin |
 | Package ID | `com.agriscan.admin` |
 | React Native | 0.86.3 |
 | React | 19.2.3 |
-| Platform | Android (x86_64 + arm64-v8a) |
+| Platform | Android — mặc định build 4 ABI: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` (`android/gradle.properties`); có thể giới hạn bằng `-PreactNativeArchitectures=...` |
 | API backend | `http://10.0.2.2:887` (emulator) / IP LAN (máy thật) |
 | Auth | `X-Admin-Token` (lưu EncryptedStorage) |
+| Signing release | `android/keystore.properties` (mẫu `keystore.properties.example`) hoặc env `RELEASE_*`; thiếu cấu hình sẽ fallback `debug.keystore` kèm cảnh báo |
+| Cleartext HTTP | `android:usesCleartextTraffic="true"` ghi cứng trong `AndroidManifest.xml` (để gọi API HTTP LAN/emulator; thay bằng `network_security_config` khi backend có HTTPS) |
 
 ## Cài đặt & Chạy
 
 ```bash
 cd frontend_admin
-npm install
+npm install                # lưu ý: repo hiện chưa có package-lock.json
 
 # Dev: cài debug APK + Metro (cổng 8082 — tránh conflict với app user trên 8081)
 npm run android            # Metro cổng 8082, cài debug APK
@@ -34,7 +36,7 @@ npm run bundle:check
 npm run validate
 ```
 
-**Yêu cầu**: Android SDK, emulator/device, Node.js 20+, JDK 17.
+**Yêu cầu**: Android SDK, emulator/device, Node.js 20+, JDK 17. App dùng React Native CLI thuần — không còn Expo/EAS.
 
 ### Metro port: admin (8082) vs user (8081) — chạy đồng thời được!
 
@@ -70,6 +72,7 @@ adb reverse tcp:8082 tcp:8082
 ```
 frontend_admin/
 ├── android/                 # Android project (copy từ app chính, rename package)
+│   ├── keystore.properties.example  # Mẫu release signing (copy sang keystore.properties, gitignore)
 │   └── app/src/main/java/com/agriscan/admin/
 │       ├── MainActivity.kt
 │       └── MainApplication.kt
@@ -105,7 +108,7 @@ frontend_admin/
 │       └── SettingsScreen.js
 ├── .env                     # API_URL + ADMIN_TOKEN (gitignore, build-time)
 ├── .env.example             # Template
-├── app.json                 # { name: "AgriScanAdmin", displayName: "AgriScan Admin" }
+├── app.json                 # { name: "DetectPlanetAdmin", displayName: "DetectPlanet Admin" }
 ├── index.js                 # AppRegistry.registerComponent(appName, () => App)
 ├── package.json
 ├── babel.config.js
@@ -141,7 +144,8 @@ API_URL=http://10.0.2.2:887
 ADMIN_TOKEN=your_admin_token_from_root_env
 ```
 
-- **Build-time**: `react-native-config` đọc `.env` qua `dotenv.gradle`, nhúng vào `BuildConfig` và JS module `Config`.
+- `react-native-config` đọc `.env` lúc **build** (qua `dotenv.gradle`) và nhúng vào `BuildConfig` + JS module `Config`.
+- Vì vậy sau khi đổi `.env` phải **rebuild native/APK** (không chỉ reload Metro).
 - **Runtime**: Màn `SettingsScreen` ghi đè vào `EncryptedStorage` (keys: `agriscan_admin_api_base`, `agriscan_admin_token`). Giá trị runtime ưu tiên hơn build-time.
 
 Lấy token thật từ root `.env`:
@@ -157,19 +161,31 @@ grep '^ADMIN_TOKEN=' .env | cut -d= -f2
 | Thiết bị thật (USB) | `http://<IP_LAN_MÁY_CHỦ>:887` (đổi trong Cài đặt) |
 | Genymotion | `http://10.0.3.2:887` |
 
-Sau khi đổi `.env` hoặc cài đặt app, **rebuild APK** hoặc **reload Metro**.
+Sau khi đổi `.env` hoặc cài đặt app, **rebuild APK** (debug build lại qua Gradle/Metro); giá trị runtime trong Settings có thể đổi mà không cần rebuild.
 
 ## Build APK Release
 
 ```bash
-cd frontend_admin/android
-./gradlew assembleRelease -PreactNativeArchitectures=x86_64,arm64-v8a
-# APK: app/build/outputs/apk/release/app-release.apk
+cd frontend_admin
+# Dùng keystore release nếu đã cấu hình, hoặc fallback debug kèm cảnh báo:
+npm run android:release
+# APK: android/app/build/outputs/apk/release/app-release.apk
+
+# Hoặc giới hạn ABI khi build release (mặc định gradle.properties build cả 4 ABI):
+cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
 ```
 
-- Ký bằng `debug.keystore` (đã copy từ app chính) — phù hợp cho nội bộ.
-- Token `ADMIN_TOKEN` đã nhúng vào APK qua `react-native-config`.
-- Cài: `adb install -r app-release.apk`
+- **Release signing**: copy `android/keystore.properties.example` → `android/keystore.properties`
+  (gitignored) rồi điền `storeFile`, `storePassword`, `keyAlias`, `keyPassword`, hoặc đặt env
+  `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`.
+  Không có cấu hình → Gradle fallback `debug.keystore` kèm cảnh báo; chỉ dùng nội bộ/dev,
+  **không phát hành Play Store**.
+- `minifyEnabled`/R8 hiện tắt (`enableProguardInReleaseBuilds = false`) vì chưa có bước test APK
+  thật với keep rule của `react-native-config`; bật sau khi kiểm thử kỹ.
+- Manifest ghi cứng `android:usesCleartextTraffic="true"` để gọi API HTTP LAN/emulator; khi
+  backend có HTTPS nên chuyển sang `network_security_config`.
+- Token `ADMIN_TOKEN` đã nhúng vào APK qua `react-native-config` (đổi token → rebuild).
+- Cài: `adb install -r android/app/build/outputs/apk/release/app-release.apk`.
 
 ## Navigation (Drawer)
 
@@ -239,21 +255,25 @@ Xem chi tiết: `api/controllers/` + `api/middleware/admin.php`
 ## Lưu ý vận hành
 
 - **Token**: APK release nhúng token build-time. Nếu token đổi → rebuild APK. Runtime có thể đổi trong Settings.
-- **Xoá mềm**: User/Scan/Guide/Alert xoá = set `deleted_at`/`status='deleted'`, khôi phục được.
+- **Xoá mềm**: User/Scan xoá = set `deleted_at`/`status='deleted'`, khôi phục được.
+- **Cẩm nang / Cảnh báo**: `DELETE /admin/guides/{id}` và `DELETE /admin/alerts/{id}` hiện xoá cứng row trong DB (`AdminGuidesController.php`, `AdminAlertsController.php`), không có `/restore` — kiểm tra lại controller nếu backend thay đổi trước khi release.
 - **Khóa tài khoản**: Ưu tiên khoá (suspend) thay vì xoá. Khoá → thu hồi sessions, user nhận 403.
 - **Backend rebuild**: Sửa PHP → `docker compose up -d --build api scheduler` (image không bind mount).
 - **Docker**: API chạy `:887` trong container. Emulator truy cập `10.0.2.2:887`.
 - **Song song**: App admin (`com.agriscan.admin`) và app user (`com.agriscan.ai`) cài cùng lúc không xung đột.
 
-## Screenshots (emulator)
+## Kiểm tra tĩnh / CI
 
-| Dashboard | Drawer | Users | Settings |
-|---|---|---|---|
-| ![Dashboard](/tmp/opencode/admin-dashboard-loaded.png) | ![Drawer](/tmp/opencode/admin-drawer.png) | ![Users](/tmp/opencode/admin-users.png) | ![Settings](/tmp/opencode/admin-settings.png) |
+Từ thư mục **root repo** (không cần `node_modules` cho các bước này):
 
-| Scans | System |
-|---|---|
-| ![Scans](/tmp/opencode/admin-scans.png) | ![System](/tmp/opencode/admin-system.png) |
+```bash
+npm run verify                    # JSON, bash -n, node --check, admin validate, XML, contracts, env, secrets, db seed, worker tests
+node scripts/check-contracts.js   # đối chiếu route api/router.php <-> endpoint FE
+```
+
+CI `.github/workflows/ci.yml` chạy Node 22, static checks, setup PHP 8.2 + `php -l` toàn bộ
+`api/**/*.php`, validate admin và contract check. Vận hành backup/restore + checklist
+production: `../docs/OPERATIONS.md`.
 
 ## Troubleshooting
 

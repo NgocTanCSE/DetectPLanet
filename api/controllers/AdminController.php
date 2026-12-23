@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin controller (duyệt tin chính thức — GĐ3).
+ * DetectPlanet — Admin controller (duyệt tin chính thức — GĐ3).
  *
  * Tất cả route yêu cầu header X-Admin-Token = ADMIN_TOKEN.
  * ADMIN_TOKEN rỗng → route trả 404 (tắt hoàn toàn).
@@ -64,7 +64,7 @@ class AdminController {
      *         summary?, published_at?, source_url?, auto_publish? }
      */
     private function createManual($pdo) {
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
 
         $title = trim((string) ($body['title'] ?? ''));
         $label = trim((string) ($body['disease_label'] ?? ''));
@@ -97,47 +97,61 @@ class AdminController {
 
         $summary = trim((string) ($body['summary'] ?? ''));
 
-        $insert = $pdo->prepare(
-            "INSERT INTO official_ingest
-               (source_url, title, published_at, province, crop_slug, disease_name,
-                disease_label, severity, summary, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-             ON CONFLICT (source_url, disease_label, province) DO NOTHING
-             RETURNING id"
-        );
-        $insert->execute([
-            mb_substr($sourceUrl, 0, 500),
-            mb_substr($title, 0, 500),
-            $published,
-            $province,
-            $crop,
-            trim((string) ($body['disease_name'] ?? '')),
-            mb_substr($label, 0, 120),
-            $severity,
-            mb_substr($summary, 0, 2000),
-        ]);
-        $id = $insert->fetchColumn();
-        $insert->closeCursor();
-
-        if (!$id) {
-            sendJson(['error' => 'duplicate', 'message' => 'Tin này đã tồn tại.'], 409);
-        }
-
         $autoPublish = filter_var($body['auto_publish'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $alertId = null;
-        if ($autoPublish) {
-            $row = [
-                'id'            => (int) $id,
-                'source_url'    => $sourceUrl,
-                'published_at'  => $published,
-                'province'      => $province,
-                'crop_slug'     => $crop,
-                'disease_name'  => trim((string) ($body['disease_name'] ?? '')),
-                'disease_label' => $label,
-                'severity'      => $severity,
-                'summary'       => $summary,
-            ];
-            $alertId = officialPublishIngest($pdo, $row);
+        $id = null;
+        try {
+            $pdo->beginTransaction();
+            $insert = $pdo->prepare(
+                "INSERT INTO official_ingest
+                   (source_url, title, published_at, province, crop_slug, disease_name,
+                    disease_label, severity, summary, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                 ON CONFLICT (source_url, disease_label, province) DO NOTHING
+                 RETURNING id"
+            );
+            $insert->execute([
+                mb_substr($sourceUrl, 0, 500),
+                mb_substr($title, 0, 500),
+                $published,
+                $province,
+                $crop,
+                trim((string) ($body['disease_name'] ?? '')),
+                mb_substr($label, 0, 120),
+                $severity,
+                mb_substr($summary, 0, 2000),
+            ]);
+            $id = $insert->fetchColumn();
+            $insert->closeCursor();
+
+            if (!$id) {
+                $pdo->rollBack();
+                sendJson(['error' => 'duplicate', 'message' => 'Tin này đã tồn tại.'], 409);
+            }
+
+            if ($autoPublish) {
+                $row = [
+                    'id'            => (int) $id,
+                    'source_url'    => $sourceUrl,
+                    'published_at'  => $published,
+                    'province'      => $province,
+                    'crop_slug'     => $crop,
+                    'disease_name'  => trim((string) ($body['disease_name'] ?? '')),
+                    'disease_label' => $label,
+                    'severity'      => $severity,
+                    'summary'       => $summary,
+                ];
+                $alertId = officialPublishIngest($pdo, $row);
+                if (!$alertId) {
+                    $pdo->rollBack();
+                    sendJson(['error' => 'publish failed', 'message' => 'Không tạo được cảnh báo (thiếu cây trồng?).'], 500);
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.ingest.create] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không nhập được tin. Vui lòng thử lại.'], 500);
         }
 
         sendJson([
@@ -153,7 +167,7 @@ class AdminController {
      * Dùng khi cán bộ dán link công văn/tin của tỉnh.
      */
     private function fetchByUrl($pdo) {
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
         $url  = trim((string) ($body['url'] ?? ''));
 
         if ($url === '' || !preg_match('#^https?://#i', $url)) {
@@ -166,8 +180,8 @@ class AdminController {
             ], 400);
         }
 
-        $html = officialHttpGet($url);
-        if ($html === null) {
+        $html = officialHttpGet($url, 20);
+        if (!is_string($html) || $html === '' || strlen($html) > 3 * 1024 * 1024) {
             sendJson(['error' => 'fetch failed', 'message' => 'Không tải được bài.'], 502);
         }
 
@@ -187,33 +201,41 @@ class AdminController {
         }
 
         $provinces = count($extract['provinces']) > 3 ? [''] : $extract['provinces'];
-        $insert = $pdo->prepare(
-            "INSERT INTO official_ingest
-               (source_url, title, published_at, province, crop_slug, disease_name,
-                disease_label, severity, summary, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-             ON CONFLICT (source_url, disease_label, province) DO NOTHING
-             RETURNING id"
-        );
-
         $created = [];
-        foreach (array_slice($extract['pests'], 0, 3) as $pest) {
-            foreach ($provinces as $province) {
-                $insert->execute([
-                    mb_substr($url, 0, 500),
-                    mb_substr($article['title'], 0, 500),
-                    $article['published_at'],
-                    $province,
-                    $pest['crop'],
-                    $pest['name_en'],
-                    $pest['label'],
-                    $extract['severity'] ?: 'warning',
-                    mb_substr($extract['summary'], 0, 2000),
-                ]);
-                $newId = $insert->fetchColumn();
-                $insert->closeCursor();
-                if ($newId) $created[] = (int) $newId;
+        try {
+            $pdo->beginTransaction();
+            $insert = $pdo->prepare(
+                "INSERT INTO official_ingest
+                   (source_url, title, published_at, province, crop_slug, disease_name,
+                    disease_label, severity, summary, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                 ON CONFLICT (source_url, disease_label, province) DO NOTHING
+                 RETURNING id"
+            );
+
+            foreach (array_slice($extract['pests'], 0, 3) as $pest) {
+                foreach ($provinces as $province) {
+                    $insert->execute([
+                        mb_substr($url, 0, 500),
+                        mb_substr($article['title'], 0, 500),
+                        $article['published_at'],
+                        $province,
+                        $pest['crop'],
+                        $pest['name_en'],
+                        $pest['label'],
+                        $extract['severity'] ?: 'warning',
+                        mb_substr($extract['summary'], 0, 2000),
+                    ]);
+                    $newId = $insert->fetchColumn();
+                    $insert->closeCursor();
+                    if ($newId) $created[] = (int) $newId;
+                }
             }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.ingest.fetch] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không lưu được tin từ URL. Vui lòng thử lại.'], 500);
         }
 
         sendJson([
@@ -231,30 +253,36 @@ class AdminController {
      */
     private function listReports($pdo) {
         $status = trim((string) ($_GET['status'] ?? 'pending'));
-        $limit  = max(1, min(200, (int) ($_GET['limit'] ?? 50)));
+        [$page, $perPage, $offset] = $this->adminListPagination(50);
 
         if ($status === '' || $status === 'all') {
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM disease_reports");
+            $countStmt->execute();
+            $total = (int) $countStmt->fetchColumn();
             $stmt = $pdo->prepare(
                 "SELECT r.*, c.label AS crop_label, u.email
                    FROM disease_reports r
                    LEFT JOIN crops c ON c.id = r.crop_id
                    LEFT JOIN users u ON u.id = r.user_id
-                  ORDER BY r.created_at DESC LIMIT ?"
+                  ORDER BY r.created_at DESC LIMIT $perPage OFFSET $offset"
             );
-            $stmt->execute([$limit]);
+            $stmt->execute();
         } else {
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM disease_reports WHERE status = ?");
+            $countStmt->execute([$status]);
+            $total = (int) $countStmt->fetchColumn();
             $stmt = $pdo->prepare(
                 "SELECT r.*, c.label AS crop_label, u.email
                    FROM disease_reports r
                    LEFT JOIN crops c ON c.id = r.crop_id
                    LEFT JOIN users u ON u.id = r.user_id
                   WHERE r.status = ?
-                  ORDER BY r.created_at DESC LIMIT ?"
+                  ORDER BY r.created_at DESC LIMIT $perPage OFFSET $offset"
             );
-            $stmt->execute([$status, $limit]);
+            $stmt->execute([$status]);
         }
 
-        sendJson(['items' => array_map(function ($r) {
+        $items = array_map(function ($r) {
             return [
                 'id'           => $r['id'],
                 'userEmail'    => $r['email'],
@@ -267,37 +295,66 @@ class AdminController {
                 'status'       => $r['status'],
                 'createdAt'    => $r['created_at'],
             ];
-        }, $stmt->fetchAll())]);
+        }, $stmt->fetchAll());
+        adminList($items, $page, $perPage, $total);
     }
 
     private function reviewReport($pdo, $id, $action) {
-        $stmt = $pdo->prepare("SELECT id FROM disease_reports WHERE id = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT id, status FROM disease_reports WHERE id = ? LIMIT 1");
         $stmt->execute([$id]);
-        if (!$stmt->fetchColumn()) {
+        $report = $stmt->fetch();
+        if (!$report) {
             sendJson(['error' => 'not found'], 404);
         }
 
-        $status = $action === 'verify' ? 'verified' : 'rejected';
-        $pdo->prepare("UPDATE disease_reports SET status = ? WHERE id = ?")->execute([$status, $id]);
+        $current = (string) $report['status'];
+        $target = $action === 'verify' ? 'verified' : 'rejected';
+        if ($current === 'rejected' && $target === 'verified') {
+            sendJson(['error' => 'invalid_state', 'message' => 'Báo cáo đã bị từ chối, không thể xác minh.'], 409);
+        }
+        if ($current !== $target) {
+            $pdo->prepare("UPDATE disease_reports SET status = ? WHERE id = ?")->execute([$target, $id]);
+        }
 
-        sendJson(['ok' => true, 'status' => $status]);
+        sendJson(['ok' => true, 'status' => $target]);
     }
 
     private function listIngest($pdo) {
         $status = trim((string) ($_GET['status'] ?? 'pending'));
-        $limit  = max(1, min(200, (int) ($_GET['limit'] ?? 50)));
+        [$page, $perPage, $offset] = $this->adminListPagination(50);
 
         if ($status === '' || $status === 'all') {
-            $stmt = $pdo->prepare("SELECT * FROM official_ingest ORDER BY created_at DESC LIMIT ?");
-            $stmt->execute([$limit]);
-        } else {
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM official_ingest");
+            $countStmt->execute();
+            $total = (int) $countStmt->fetchColumn();
             $stmt = $pdo->prepare(
-                "SELECT * FROM official_ingest WHERE status = ? ORDER BY created_at DESC LIMIT ?"
+                "SELECT * FROM official_ingest ORDER BY created_at DESC LIMIT $perPage OFFSET $offset"
             );
-            $stmt->execute([$status, $limit]);
+            $stmt->execute();
+        } else {
+            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM official_ingest WHERE status = ?");
+            $countStmt->execute([$status]);
+            $total = (int) $countStmt->fetchColumn();
+            $stmt = $pdo->prepare(
+                "SELECT * FROM official_ingest WHERE status = ? ORDER BY created_at DESC LIMIT $perPage OFFSET $offset"
+            );
+            $stmt->execute([$status]);
         }
 
-        sendJson(['items' => array_map([$this, 'mapRow'], $stmt->fetchAll())]);
+        $items = array_map([$this, 'mapRow'], $stmt->fetchAll());
+        adminList($items, $page, $perPage, $total);
+    }
+
+    /** Hỗ trợ cả ?limit= cũ của app admin lẫn ?page=&per_page= mới. */
+    private function adminListPagination($defaultLimit = 50) {
+        $limitParam = isset($_GET['limit']) ? (int) $_GET['limit'] : null;
+        if ($limitParam !== null && !isset($_GET['per_page'])) {
+            $perPage = min(200, max(1, $limitParam));
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            return [$page, $perPage, ($page - 1) * $perPage];
+        }
+        [$page, $perPage, $offset] = adminPagination($defaultLimit);
+        return [$page, $perPage, $offset];
     }
 
     private function reviewIngest($pdo, $id, $action) {
@@ -309,33 +366,79 @@ class AdminController {
         }
 
         if ($action === 'reject') {
-            $pdo->prepare(
-                "UPDATE official_ingest
-                    SET status = 'rejected', reviewed_at = CURRENT_TIMESTAMP
-                  WHERE id = ?"
-            )->execute([$id]);
-
-            if (!empty($row['alert_id'])) {
-                $pdo->prepare(
-                    "UPDATE crop_disease_alerts
-                        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
-                      WHERE id = ?"
-                )->execute([$row['alert_id']]);
+            if ($row['status'] === 'approved') {
+                sendJson(['error' => 'invalid_state', 'message' => 'Tin đã được duyệt, không thể từ chối.'], 409);
             }
-
+            if ($row['status'] === 'rejected') {
+                sendJson(['ok' => true, 'status' => 'rejected']);
+            }
+            try {
+                $pdo->beginTransaction();
+                $upd = $pdo->prepare(
+                    "UPDATE official_ingest
+                        SET status = 'rejected', reviewed_at = CURRENT_TIMESTAMP
+                      WHERE id = ? AND status = 'pending'"
+                );
+                $upd->execute([$id]);
+                if ($upd->rowCount() === 0) {
+                    $pdo->rollBack();
+                    sendJson(['error' => 'invalid_state', 'message' => 'Trạng thái tin đã thay đổi, vui lòng tải lại.'], 409);
+                }
+                if (!empty($row['alert_id'])) {
+                    $pdo->prepare(
+                        "UPDATE crop_disease_alerts
+                            SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+                          WHERE id = ?"
+                    )->execute([$row['alert_id']]);
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                error_log('[admin.ingest.reject] ' . $e->getMessage());
+                sendJson(['error' => 'server', 'message' => 'Không từ chối được tin. Vui lòng thử lại.'], 500);
+            }
             sendJson(['ok' => true, 'status' => 'rejected']);
         }
 
+        // Duyệt tin: chỉ pending → approved. Tin đã rejected không bao giờ publish.
+        if ($row['status'] === 'rejected') {
+            sendJson(['error' => 'invalid_state', 'message' => 'Tin đã bị từ chối, không thể duyệt.'], 409);
+        }
         if ($row['status'] === 'approved' && !empty($row['alert_id'])) {
             sendJson(['ok' => true, 'status' => 'approved', 'alertId' => $row['alert_id']]);
         }
 
-        $alertId = officialPublishIngest($pdo, $row);
-        if (!$alertId) {
-            sendJson([
-                'error'   => 'publish failed',
-                'message' => 'Không tạo được cảnh báo (thiếu cây trồng?).',
-            ], 500);
+        $alertId = null;
+        try {
+            $pdo->beginTransaction();
+            $lock = $pdo->prepare("SELECT * FROM official_ingest WHERE id = ? FOR UPDATE");
+            $lock->execute([$id]);
+            $fresh = $lock->fetch();
+            if (!$fresh) {
+                $pdo->rollBack();
+                sendJson(['error' => 'not found', 'message' => 'Không có tin này.'], 404);
+            }
+            if ($fresh['status'] === 'rejected') {
+                $pdo->rollBack();
+                sendJson(['error' => 'invalid_state', 'message' => 'Tin đã bị từ chối, không thể duyệt.'], 409);
+            }
+            if ($fresh['status'] === 'approved' && !empty($fresh['alert_id'])) {
+                $pdo->commit();
+                sendJson(['ok' => true, 'status' => 'approved', 'alertId' => $fresh['alert_id']]);
+            }
+            $alertId = officialPublishIngest($pdo, $fresh);
+            if (!$alertId) {
+                $pdo->rollBack();
+                sendJson([
+                    'error' => 'publish failed',
+                    'message' => 'Không tạo được cảnh báo (thiếu cây trồng?).',
+                ], 500);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.ingest.approve] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không duyệt được tin. Vui lòng thử lại.'], 500);
         }
 
         sendJson(['ok' => true, 'status' => 'approved', 'alertId' => $alertId]);

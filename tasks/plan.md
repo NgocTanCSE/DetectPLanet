@@ -277,7 +277,7 @@ Trước khi code: **spike 0.5 ngày** kiểm tra `robots.txt`, cấu trúc HTML
 ```
 fetch listing (2 trang gần nhất)
   → với mỗi bài chưa có trong official_ingest:
-      fetch article (rate limit 1 req/2s, UA: "AgriScanAI/1.0 (+contact)")
+      fetch article (rate limit 1 req/2s, UA: "DetectPlanet/1.0 (+contact)")
       parse:
         - title, published_at
         - provinces[]  : so khớp 34 tên mới + alias 63 tên cũ (longest-match)

@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — PDO database connection.
+ * DetectPlanet — PDO database connection.
  *
  * Primary backend: PostgreSQL 16 (Docker image postgres:16-alpine).
  * Optional legacy backend: MySQL (set DB_DRIVER=mysql; uses utf8mb4).
@@ -23,6 +23,19 @@
  * In Docker: set via `environment:` block in docker-compose.yml.
  * On shared hosting: set via the hoster's control panel or .htaccess.
  */
+
+// Use one timezone for PHP date/strftime logic. PostgreSQL should be configured
+// with the same TZ (or at least a consistent history for CURRENT_DATE columns).
+$tz = (string) (getenv('APP_TIMEZONE') ?: 'Asia/Ho_Chi_Minh');
+if (!@date_default_timezone_set($tz)) {
+    date_default_timezone_set('Asia/Ho_Chi_Minh');
+}
+
+// Public URL used when constructing links stored in DB (uploaded images,
+// OAuth callback). Set PUBLIC_URL=https://your-domain.com in production;
+// never trust the incoming Host header for persistent URLs.
+$PUBLIC_URL = rtrim((string) (getenv('PUBLIC_URL') ?: getenv('APP_URL') ?: ''), '/');
+
 $DB = [
     'driver'  => getenv('DB_DRIVER') ?: 'pgsql',
     'host'    => getenv('DB_HOST') ?: '127.0.0.1',
@@ -62,7 +75,7 @@ try {
 }
 
 /**
- * AgriScan AI inference client — Cloudflare Workers AI REST API.
+ * DetectPlanet inference client — Cloudflare Workers AI REST API.
  *
  * The PHP API calls the Cloudflare Workers AI REST endpoint DIRECTLY
  * (no intermediate worker needed):

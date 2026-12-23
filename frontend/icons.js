@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Professional Vector Icon System
+ * DetectPlanet — Professional Vector Icon System
  *
  * Built with react-native-svg for crisp, pixel-perfect rendering across all
  * platforms (iOS, Android, Web). Replaces toy emojis with high-end, clean

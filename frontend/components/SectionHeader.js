@@ -4,13 +4,13 @@
  */
 
 /**
- * AgriScan AI — SectionHeader component
+ * DetectPlanet — SectionHeader component
  *
  * Tiêu đề + phụ đề + hành động bên phải, dùng ở đầu mỗi phần màn hình.
  */
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { colors, typography, spacing, interactive, radius } from '../utils/theme';
+import { colors, spacing, interactive, radius } from '../utils/theme';
 
 const isWeb = Platform.OS === 'web';
 
@@ -77,8 +77,8 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     color: colors.muted,
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '500',
     fontFamily: 'Inter-Regular',
     marginTop: 2,
@@ -86,9 +86,11 @@ const styles = StyleSheet.create({
   action: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    minHeight: 44,
+    paddingHorizontal: 6,
+    marginRight: -6,
     borderRadius: radius.sm,
   },
   actionText: {

@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Vietnamese text helpers.
+ * DetectPlanet — Vietnamese text helpers.
  *
  * Một chỗ duy nhất để bỏ dấu tiếng Việt, tránh mỗi service tự viết một bảng map
  * (dẫn tới so khớp lệch nhau giữa cảnh báo thời tiết và tin chính thức).

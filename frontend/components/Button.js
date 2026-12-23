@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Button component
+ * DetectPlanet — Button component
  *
  * Các biến thể:
  *  - primary: nền xanh lá #22c55e, chữ trắng (CTA chính)
@@ -14,10 +14,10 @@
  * Hover / focus states được bật tự động trên web qua onMouseEnter/Leave.
  * Trên native, dùng activeOpacity để phản hồi cảm xúc.
  */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, Animated, StyleSheet, Platform } from 'react-native';
 import { colors, typography, radius, interactive } from '../utils/theme';
-import { spring, nativeDriver } from '../utils/motion';
+import { spring, nativeDriver, usePersistentAnimatedValue, useReduceMotionState } from '../utils/motion';
 import Icon from '../icons';
 
 // Web-only cursor + hover helpers
@@ -39,10 +39,30 @@ export const Button = ({
   iconColor,
 }) => {
   const [hovered, setHovered] = useState(false);
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = usePersistentAnimatedValue(1);
+  const animRef = useRef(null);
+  const { reduceMotion, ready } = useReduceMotionState();
 
-  const animateScale = (toValue) =>
-    Animated.spring(scale, { toValue, useNativeDriver: nativeDriver, ...spring }).start();
+  useEffect(() => () => {
+    animRef.current?.stop?.();
+    animRef.current = null;
+  }, []);
+
+  const animateScale = (toValue) => {
+    if (!ready || reduceMotion) {
+      animRef.current?.stop?.();
+      scale.setValue(1);
+      return;
+    }
+    animRef.current?.stop?.();
+    const anim = Animated.spring(scale, {
+      toValue,
+      useNativeDriver: nativeDriver,
+      ...spring,
+    });
+    animRef.current = anim;
+    anim.start();
+  };
 
   const base = {
     primary: {

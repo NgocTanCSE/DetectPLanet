@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin middleware.
+ * DetectPlanet — Admin middleware.
  *
  * Dùng chung cho mọi route /admin/*:
  *   requireAdmin()   — kiểm tra header X-Admin-Token (ADMIN_TOKEN rỗng = tắt route)
@@ -20,6 +20,7 @@
 
 require_once __DIR__ . '/../services/database.php';
 require_once __DIR__ . '/../services/schema.php';
+require_once __DIR__ . '/rate_limit.php';
 
 /**
  * Chặn request nếu thiếu/sai token. Trả về PDO đã sẵn sàng.
@@ -32,8 +33,16 @@ function requireAdmin() {
     if ($token === '') {
         sendJson(['error' => 'not found', 'message' => 'ADMIN_TOKEN chưa cấu hình — route admin đang tắt.'], 404);
     }
+
+    if (!rateLimit('admin:' . clientIp(), 600, 60)) {
+        sendJson(['error' => 'rate limited', 'message' => 'Quá nhiều yêu cầu quản trị. Vui lòng thử lại sau.'], 429);
+    }
+
     $given = (string) ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? '');
     if ($given === '' || !hash_equals($token, $given)) {
+        if (!rateLimit('admin-fail:' . clientIp(), 20, 60)) {
+            sendJson(['error' => 'rate limited', 'message' => 'Quá nhiều lần thử token quản trị. Vui lòng thử lại sau.'], 429);
+        }
         sendJson(['error' => 'unauthorized', 'message' => 'Sai hoặc thiếu X-Admin-Token.'], 401);
     }
 
@@ -42,12 +51,10 @@ function requireAdmin() {
 }
 
 /**
- * Đọc JSON body (trả [] nếu rỗng/sai định dạng).
+ * Đọc JSON body (trả 400 nếu JSON hỏng; [] nếu rỗng).
  */
 function adminBody() {
-    $raw = file_get_contents('php://input');
-    $data = json_decode($raw, true);
-    return is_array($data) ? $data : [];
+    return readJsonBody(2 * 1024 * 1024);
 }
 
 /**

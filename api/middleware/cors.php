@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — CORS middleware.
+ * DetectPlanet — CORS middleware.
  * Extracted from api/index.php.
  */
 

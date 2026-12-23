@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Platform } from 'react-native';
+import { Animated } from 'react-native';
 import { MOTION, useReduceMotion } from '../utils/motion';
 
 const { useNativeDriver, duration, easing } = MOTION;

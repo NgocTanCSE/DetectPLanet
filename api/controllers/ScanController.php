@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Scan controller.
+ * DetectPlanet — Scan controller.
  * GET /scan/session, POST /analyze
  */
 
@@ -50,7 +50,7 @@ class ScanController {
 
         $row = $pdo->query(
             "SELECT id, crop_label AS crop, disease, image, confidence, severity, created_at
-             FROM scans WHERE scan_status='processing' $scope ORDER BY created_at DESC LIMIT 1"
+             FROM scans WHERE scan_status='processing' AND deleted_at IS NULL $scope ORDER BY created_at DESC LIMIT 1"
         )->fetch();
 
         if (!$row) {
@@ -79,7 +79,7 @@ class ScanController {
 
     private function handleAnalyze() {
         global $pdo;
-        $rlKey = (($_SERVER['REMOTE_ADDR'] ?? 'unknown') . ':analyze');
+        $rlKey = (clientIp() . ':analyze');
         if (!rateLimit($rlKey)) {
             sendJson([
                 'error'   => 'Rate limit exceeded',
@@ -91,16 +91,8 @@ class ScanController {
         $pdo = requireDb();
         $uid = getUserIdFromToken();
 
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
-
-        $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
-        if ($contentLength > 10 * 1024 * 1024) {
-            sendJson([
-                'error'   => 'Payload too large',
-                'message' => 'Kích thước ảnh vượt quá giới hạn 10MB.',
-            ], 413);
-            return;
-        }
+        // Enforce Content-Length AND actual stream size before decoding.
+        $body = readJsonBody(10 * 1024 * 1024);
 
         // Crop confirmed by the user in the app (see frontend/utils/crops.js).
         $cropSlug = strtolower(trim((string) ($body['crop'] ?? '')));
@@ -109,10 +101,10 @@ class ScanController {
             $cropHint = ['slug' => $cropSlug] + self::CROP_HINTS[$cropSlug];
         }
 
-        $imageUri  = $body['imageUri'] ?? '';
-        $rawBase64 = $body['base64'] ?? '';
-        if (!$rawBase64 && preg_match('#^data:image/(\w+);base64,(.+)$#si', $imageUri, $m)) {
-            $rawBase64 = $m[2];
+        $imageUri  = (string) ($body['imageUri'] ?? '');
+        $rawBase64 = (string) ($body['base64'] ?? '');
+        if (!$rawBase64 && preg_match('#^data:image/[\w.+-]+;base64,(.+)$#si', $imageUri, $m)) {
+            $rawBase64 = $m[1];
         }
 
         if (!$rawBase64 && $imageUri !== '' && preg_match('#^https?://#i', $imageUri)) {
@@ -123,10 +115,15 @@ class ScanController {
                 ], 400);
                 return;
             }
-            $imgCtx = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true]]);
-            $bytes  = @file_get_contents($imageUri, false, $imgCtx);
-            if ($bytes !== false && strlen($bytes) > 0 && strlen($bytes) <= 10 * 1024 * 1024) {
-                $rawBase64 = base64_encode($bytes);
+            $fetched = safeFetchUrl($imageUri, 10 * 1024 * 1024, 20);
+            if (!empty($fetched['ok']) && strlen((string) $fetched['body']) > 0) {
+                $rawBase64 = base64_encode($fetched['body']);
+            } else {
+                sendJson([
+                    'error'   => 'Image fetch failed',
+                    'message' => 'Không tải được ảnh từ URL đã cung cấp.',
+                ], 400);
+                return;
             }
         }
 
@@ -146,8 +143,46 @@ class ScanController {
             ], 400);
             return;
         }
+        if (strlen($decoded) > 10 * 1024 * 1024) {
+            sendJson([
+                'error'   => 'Payload too large',
+                'message' => 'Kích thước ảnh vượt quá giới hạn 10MB.',
+            ], 413);
+            return;
+        }
 
-        $filename = 'leaf_' . bin2hex(random_bytes(6)) . '.jpg';
+        // Validate real image content (magic bytes / dimensions), not just base64.
+        $info = @getimagesizefromstring($decoded);
+        if (!$info || empty($info[0]) || empty($info[1]) || empty($info[2])) {
+            sendJson([
+                'error'   => 'Invalid image data',
+                'message' => 'Dữ liệu không phải ảnh hợp lệ.',
+            ], 400);
+            return;
+        }
+        $typeMap = [
+            IMAGETYPE_JPEG => ['jpg', 'image/jpeg'],
+            IMAGETYPE_PNG  => ['png', 'image/png'],
+            IMAGETYPE_WEBP => ['webp', 'image/webp'],
+        ];
+        $imageType = (int) $info[2];
+        if (!isset($typeMap[$imageType])) {
+            sendJson([
+                'error'   => 'Unsupported image type',
+                'message' => 'Chỉ hỗ trợ ảnh JPEG, PNG hoặc WEBP.',
+            ], 400);
+            return;
+        }
+        if ((int) $info[0] > 12000 || (int) $info[1] > 12000 || ((int) $info[0] * (int) $info[1]) > 40000000) {
+            sendJson([
+                'error'   => 'Image too large',
+                'message' => 'Kích thước chiều hoặc số điểm ảnh quá lớn.',
+            ], 400);
+            return;
+        }
+        [$imageExt, $imageMime] = $typeMap[$imageType];
+
+        $filename = 'leaf_' . bin2hex(random_bytes(6)) . '.' . $imageExt;
 
         // The web root layout differs between local dev (repo/api) and the
         // container (/var/www/html). Resolve the first writable "uploads"
@@ -171,13 +206,11 @@ class ScanController {
             return;
         }
 
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        $proto = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-                  || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') ? 'https' : 'http';
-        $imageUri = "$proto://$host/uploads/$filename";
+        $imageUri = publicBaseUrl() . '/uploads/' . $filename;
 
-        $diag = aiDiagnose('data:image/jpeg;base64,' . $rawBase64, $cropHint);
+        $diag = aiDiagnose('data:' . $imageMime . ';base64,' . base64_encode($decoded), $cropHint);
         if (!$diag['ok']) {
+            @unlink($dest);
             sendJson([
                 'error'   => 'Dịch vụ AI không phản hồi',
                 'message' => $diag['error'] ?? 'Không thể nhận diện ảnh. Vui lòng thử lại.',
@@ -200,29 +233,41 @@ class ScanController {
 
         $id = 'scan_' . bin2hex(random_bytes(4));
 
-        $stmt = $pdo->prepare("INSERT INTO scans
-            (id, crop, crop_label, disease, pathogen, image, confidence, severity,
-             recommendation, status_spread, status_stage, status_loss, scan_status, user_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, NOW())");
-        $stmt->execute([
-            $id, $finalCrop, $finalCropLabel, $finalDisease, $pred['pathogen'], $imageUri,
-            $confidence, $severity, $recommendation, $spread, $stage, $loss, $uid,
-        ]);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("INSERT INTO scans
+                (id, crop, crop_label, disease, pathogen, image, confidence, severity,
+                 recommendation, status_spread, status_stage, status_loss, scan_status, user_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, NOW())");
+            $stmt->execute([
+                $id, $finalCrop, $finalCropLabel, $finalDisease, $pred['pathogen'], $imageUri,
+                $confidence, $severity, $recommendation, $spread, $stage, $loss, $uid,
+            ]);
 
-        $pStmt = $pdo->prepare("INSERT INTO scan_pipeline_steps
-            (scan_id, id, icon, title, descr, step_status, is_active, icon_bg, icon_color, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        $modelName = (strcasecmp($finalCrop, 'rice') === 0)
-            ? 'Phân tích Cloudflare LLaMA Vision (Lúa)' : 'Phân tích Cloudflare LLaMA Vision';
-        $pStmt->execute([$id, 'p1', 'camera',     'Chụp ảnh lá', 'Đã chụp ảnh', 'Hoàn tất', 1, '#DBEAFE', '#2563EB', 1]);
-        $pStmt->execute([$id, 'p2', 'biotech',    $modelName, 'Nhận diện: ' . $finalDisease, 'Hoàn tất', 1, '#FEF3C7', '#D97706', 2]);
-        $pStmt->execute([$id, 'p3', 'agronheart', 'Giải pháp điều trị', 'Độ tin cậy: ' . confStr($confidence) . '%', 'Hoàn tất', 1, '#DCFCE7', '#16A34A', 3]);
+            $pStmt = $pdo->prepare("INSERT INTO scan_pipeline_steps
+                (scan_id, id, icon, title, descr, step_status, is_active, icon_bg, icon_color, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            $modelName = (strcasecmp($finalCrop, 'rice') === 0)
+                ? 'Phân tích Cloudflare LLaMA Vision (Lúa)' : 'Phân tích Cloudflare LLaMA Vision';
+            $pStmt->execute([$id, 'p1', 'camera',     'Chụp ảnh lá', 'Đã chụp ảnh', 'Hoàn tất', 1, '#DBEAFE', '#2563EB', 1]);
+            $pStmt->execute([$id, 'p2', 'biotech',    $modelName, 'Nhận diện: ' . $finalDisease, 'Hoàn tất', 1, '#FEF3C7', '#D97706', 2]);
+            $pStmt->execute([$id, 'p3', 'agronheart', 'Giải pháp điều trị', 'Độ tin cậy: ' . confStr($confidence) . '%', 'Hoàn tất', 1, '#DCFCE7', '#16A34A', 3]);
 
-        $dStmt = $pdo->prepare("INSERT INTO scan_detections
-            (scan_id, id, top, left_pos, confidence, severity, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?)");
-        foreach ($pred['detections'] as $i => $d) {
-            $dStmt->execute([$id, $d['id'], $d['top'], $d['left'], $d['confidence'], $d['severity'], $i + 1]);
+            $dStmt = $pdo->prepare("INSERT INTO scan_detections
+                (scan_id, id, top, left_pos, confidence, severity, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?)");
+            foreach ($pred['detections'] as $i => $d) {
+                $dStmt->execute([$id, $d['id'], $d['top'], $d['left'], $d['confidence'], $d['severity'], $i + 1]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            @unlink($dest);
+            error_log('[analyze] save failed: ' . $e->getMessage());
+            sendJson([
+                'error'   => 'server',
+                'message' => 'Không lưu được kết quả phân tích. Vui lòng thử lại.',
+            ], 500);
         }
 
         $dets = $pdo->prepare("SELECT * FROM scan_detections WHERE scan_id=? ORDER BY sort_order");

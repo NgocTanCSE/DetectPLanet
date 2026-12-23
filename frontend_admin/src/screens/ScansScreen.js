@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, getApiBase } from '../api/client';
-import { useApi, useDebounced } from '../hooks/useApi';
+import { useApi, useDebounced, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
 import Icon from '../icons';
 import { colors, font, radius } from '../theme';
@@ -16,12 +16,13 @@ import {
   Card,
   Divider,
   ErrorBox,
+  InlineLoading,
   KeyValue,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   Row,
-  Screen,
   SearchBar,
   Select,
   Tabs,
@@ -29,7 +30,6 @@ import {
 import {
   absoluteUrl,
   fmtDateTime,
-  fmtNumber,
   fmtPercent,
   severityLabel,
   statusLabel,
@@ -50,7 +50,6 @@ export default function ScansScreen() {
   const [crop, setCrop] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [detailId, setDetailId] = useState(null);
 
   const meta = useApi('/admin/alerts/meta');
@@ -72,16 +71,14 @@ export default function ScansScreen() {
     include_deleted: includeDeleted ? 1 : undefined,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
+  const { refreshing, onRefresh } = useRefresh(reload);
   const items = data?.items || [];
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(({ item }) => <ScanRow item={item} onOpen={setDetailId} />, []);
+
+  const header = (
+    <View style={{ gap: 12 }}>
       <SearchBar value={q} onChangeText={setQ} placeholder="Tìm bệnh, cây trồng, mã quét, email…" />
       <Tabs tabs={SEVERITY_TABS} value={severity} onChange={setSeverity} />
       <Row gap={8}>
@@ -90,10 +87,10 @@ export default function ScansScreen() {
           options={cropOptions}
           onChange={setCrop}
           style={{ flex: 1 }}
-          placeholder="Cây trồng"
+          placeholder="Tất cả cây trồng"
         />
         <Button
-          title={includeDeleted ? 'Đang hiện đã xoá' : 'Hiện đã xoá'}
+          title={includeDeleted ? 'Ẩn mục đã xoá' : 'Hiện mục đã xoá'}
           size="sm"
           variant={includeDeleted ? 'soft' : 'secondary'}
           icon="trash"
@@ -101,64 +98,47 @@ export default function ScansScreen() {
           style={{ height: 42 }}
         />
       </Row>
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={4} label="Đang tải nhật ký quét…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      {!!data && (
-        <Card>
-          {items.length === 0 ? (
-            <View style={styles.empty}>
-              <Icon name="camera" size={22} color={colors.muted} />
-              <Text style={styles.emptyTitle}>Không có lượt quét phù hợp</Text>
-              <Text style={styles.emptyText}>Thử đổi bộ lọc hoặc từ khoá.</Text>
-            </View>
-          ) : (
-            items.map((item, index) => (
-              <View key={item.id}>
-                <Pressable
-                  onPress={() => setDetailId(item.id)}
-                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
-                >
-                  <ScanThumb image={item.image} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Row gap={6}>
-                      <Text style={styles.title} numberOfLines={1}>
-                        {item.cropLabel || item.crop} — {item.disease || 'Chưa rõ'}
-                      </Text>
-                      <Badge
-                        label={severityLabel(item.severity)}
-                        tone={
-                          item.severity === 'danger'
-                            ? 'red'
-                            : item.severity === 'warning'
-                            ? 'amber'
-                            : 'green'
-                        }
-                      />
-                    </Row>
-                    <Text style={styles.meta} numberOfLines={1}>
-                      {fmtPercent(item.confidence)} · {item.userName || item.userEmail || 'Khách'}
-                    </Text>
-                    <Text style={styles.time} numberOfLines={1}>
-                      {timeAgo(item.createdAt)}
-                      {item.deletedAt ? ' · đã xoá mềm' : ''}
-                    </Text>
-                  </View>
-                  <Icon name="chevron_right" size={16} color={colors.muted} />
-                </Pressable>
-                {index < items.length - 1 && <Divider />}
-              </View>
-            ))
-          )}
-          <Pagination
-            page={data.page}
-            perPage={data.per_page}
-            total={data.total}
-            onPage={(next) => setPage(next)}
-          />
-        </Card>
-      )}
+  const empty =
+    loading && !data ? (
+      <Loading rows={4} label="Đang tải nhật ký quét…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <View style={styles.empty}>
+          <Icon name="camera" size={22} color={colors.muted} />
+          <Text style={styles.emptyTitle}>Không có lượt quét phù hợp</Text>
+          <Text style={styles.emptyText}>Thử đổi bộ lọc hoặc từ khoá.</Text>
+        </View>
+      </Card>
+    ) : null;
+
+  const footer = data ? (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      <Pagination
+        page={data.page}
+        perPage={data.per_page}
+        total={data.total}
+        onPage={(next) => setPage(next)}
+      />
+    </Card>
+  ) : null;
+
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
 
       {!!detailId && (
         <ScanDetailModal
@@ -167,22 +147,90 @@ export default function ScansScreen() {
           onChanged={() => reload(true)}
         />
       )}
-    </Screen>
+    </>
   );
 }
 
+const ScanRow = memo(function ScanRow({ item, onOpen }) {
+  return (
+    <Card>
+      <Pressable
+        onPress={() => onOpen(item.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết lượt quét ${item.cropLabel || item.crop} ${item.disease || ''}`}
+        style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+      >
+        <ScanThumb image={item.image} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={6}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.cropLabel || item.crop} — {item.disease || 'Chưa rõ'}
+            </Text>
+            <Badge
+              label={severityLabel(item.severity)}
+              tone={
+                item.severity === 'danger'
+                  ? 'red'
+                  : item.severity === 'warning'
+                  ? 'amber'
+                  : 'green'
+              }
+            />
+          </Row>
+          <Text style={styles.meta} numberOfLines={1}>
+            {fmtPercent(item.confidence)} · {item.userName || item.userEmail || 'Khách'}
+          </Text>
+          <Text style={styles.time} numberOfLines={1}>
+            {timeAgo(item.createdAt)}
+            {item.deletedAt ? ' · đã xoá mềm' : ''}
+          </Text>
+        </View>
+        <Icon name="chevron_right" size={16} color={colors.muted} />
+      </Pressable>
+    </Card>
+  );
+});
+
 function ScanThumb({ image, size = 44 }) {
-  if (image) {
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(!!image);
+
+  useEffect(() => {
+    setFailed(false);
+    setLoading(!!image);
+  }, [image]);
+
+  if (image && !failed) {
     return (
-      <Image
-        source={{ uri: absoluteUrl(getApiBase(), image) }}
-        style={{ width: size, height: size, borderRadius: 10, backgroundColor: colors.surfaceHigh }}
-        resizeMode="cover"
-      />
+      <View
+        style={[styles.thumb, { width: size, height: size, overflow: 'hidden' }]}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel="Ảnh lượt quét"
+      >
+        <Image
+          source={{ uri: absoluteUrl(getApiBase(), image) }}
+          style={{ width: '100%', height: '100%', backgroundColor: colors.surfaceHigh }}
+          resizeMode="cover"
+          onError={() => setFailed(true)}
+          onLoadEnd={() => setLoading(false)}
+          accessibilityLabel="Ảnh lượt quét"
+        />
+        {loading ? (
+          <View style={styles.thumbLoading} pointerEvents="none">
+            <Icon name="camera" size={16} color={colors.muted} />
+          </View>
+        ) : null}
+      </View>
     );
   }
   return (
-    <View style={[styles.thumb, { width: size, height: size }]}>
+    <View
+      style={[styles.thumb, { width: size, height: size }]}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={failed ? 'Không tải được ảnh lượt quét' : 'Không có ảnh lượt quét'}
+    >
       <Icon name="camera" size={18} color={colors.muted} />
     </View>
   );
@@ -192,6 +240,11 @@ function ScanDetailModal({ scanId, onClose, onChanged }) {
   const toast = useToast();
   const { data, loading, error, reload } = useApi(`/admin/scans/${scanId}`);
   const [busy, setBusy] = useState(false);
+  const [heroFailed, setHeroFailed] = useState(false);
+
+  useEffect(() => {
+    setHeroFailed(false);
+  }, [scanId]);
 
   const run = async (action, message) => {
     setBusy(true);
@@ -236,16 +289,20 @@ function ScanDetailModal({ scanId, onClose, onChanged }) {
 
       {!!scan && (
         <>
-          {scan.image ? (
+          {scan.image && !heroFailed ? (
             <Image
               source={{ uri: absoluteUrl(getApiBase(), scan.image) }}
               style={styles.hero}
               resizeMode="cover"
+              onError={() => setHeroFailed(true)}
+              accessibilityLabel="Ảnh lượt quét"
             />
           ) : (
             <View style={[styles.hero, styles.heroPlaceholder]}>
               <Icon name="camera" size={28} color={colors.muted} />
-              <Text style={styles.emptyText}>Không có ảnh đính kèm</Text>
+              <Text style={styles.emptyText}>
+                {scan.image ? 'Không tải được ảnh' : 'Không có ảnh đính kèm'}
+              </Text>
             </View>
           )}
 
@@ -306,7 +363,8 @@ function ScanDetailModal({ scanId, onClose, onChanged }) {
                   <Row style={{ paddingVertical: 7 }} gap={8}>
                     <Text style={styles.detIndex}>#{index + 1}</Text>
                     <Text style={styles.detText} numberOfLines={1}>
-                      top {Math.round(Number(d.top) || 0)} · left {Math.round(Number(d.left) || 0)}
+                      trên {Math.round(Number(d.top) || 0)} · trái{' '}
+                      {Math.round(Number(d.left) || 0)}
                     </Text>
                     <Badge
                       label={severityLabel(d.severity)}
@@ -321,7 +379,7 @@ function ScanDetailModal({ scanId, onClose, onChanged }) {
           </View>
 
           <View>
-            <Text style={styles.blockTitle}>Pipeline xử lý</Text>
+            <Text style={styles.blockTitle}>Quy trình xử lý</Text>
             {pipeline.length === 0 ? (
               <Text style={styles.emptyText}>Không có bước xử lý.</Text>
             ) : (
@@ -390,6 +448,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  thumbLoading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceHigh,
   },
   title: { flexShrink: 1, fontFamily: font.semibold, fontSize: 12, color: colors.text },
   meta: { fontFamily: font.regular, fontSize: 10.5, color: colors.textSecondary, marginTop: 2 },

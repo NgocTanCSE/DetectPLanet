@@ -1,4 +1,4 @@
-# Node / Expo
+# Node / React Native (không còn Expo; giữ ignore di sản)
 node_modules/
 .expo/
 dist/
@@ -26,6 +26,11 @@ __pycache__/
 *.pyo
 db/AI/.venv/
 db/AI/__pycache__/
+
+# Local ML workspace / training artifacts (large)
+ml/
+detectplanet_ml_*/
+*.zip
 
 # Database
 db/*.sqlite

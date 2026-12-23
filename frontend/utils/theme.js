@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Minimalist Design System (Green / White)
+ * DetectPlanet — Minimalist Design System (Green / White)
  *
  * 2 màu chủ đạo:
  *   - Trắng #ffffff — canvas / nền chính
@@ -30,62 +30,75 @@ export const colors = {
   'surface-container-highest': '#e2e8f0',
 
   // Text — dark on light
+  // WCAG AA verified on white / surface-low / surface-high / surface-highest / tinted bg:
+  // muted #5b6678 ≈ 5.8:1, on-surface-variant #475569 ≈ 7.6:1 on white.
   'on-surface': '#1e293b',
-  'on-surface-variant': '#94a3a8',
-  muted: '#94a3a8',
+  'on-surface-variant': '#475569',
+  muted: '#5b6678',
 
   // Borders & dividers (subtle on white)
   outline: '#e2e8f0',
   'whisper-border': '#f1f5f9',
 
-  // Primary — green accent
-  primary: '#22c55e',
-  'primary-gradient': ['#4ade80', '#22c55e'],
+  // Primary — accessible green accent.
+  // #147539 gives 5.78:1 with white text and ≥4.69:1 as text on all surfaces
+  // (white, surface-low/high/highest, primary-fixed, warning/error tint).
+  // #22c55e stays available via accentGreen / status-*-bright for dots/icons only.
+  primary: '#147539',
+  'primary-gradient': ['#22c55e', '#147539'],
   'on-primary': '#ffffff',
-  'primary-subtle': 'rgba(34, 197, 94, 0.12)',
-  'primary-glow': 'rgba(34, 197, 94, 0.30)',
+  'primary-subtle': 'rgba(20, 117, 57, 0.10)',
+  'primary-glow': 'rgba(20, 117, 57, 0.28)',
 
   // Accent
   accentGreen: '#22c55e',
   accentWhite: '#ffffff',
   accentBlack: '#1e293b',
 
-  // Status
-  'status-healthy': '#22c55e',
-  'status-warning': '#f59e0b',
-  'status-danger': '#ef4444',
-  danger: '#ef4444',
+  // Status (all pass AA as text on white + low/high/highest surfaces and tints;
+  // bright variants only for dots/icons, never for small text)
+  'status-healthy': '#147539',
+  'status-healthy-bright': '#22c55e',
+  'status-warning': '#9a4607',
+  'status-warning-bright': '#f59e0b',
+  'status-danger': '#c81e1e',
+  'status-danger-bright': '#ef4444',
+  danger: '#c81e1e',
   'on-danger': '#ffffff',
-  'danger-bg': 'rgba(239, 68, 68, 0.15)',
+  'danger-bg': 'rgba(220, 38, 38, 0.12)',
   'on-danger-bg': '#991c1c',
-  warning: '#f59e0b',
+  warning: '#9a4607',
   'on-warning': '#ffffff',
   'warning-bg': 'rgba(245, 158, 11, 0.15)',
   'on-warning-bg': '#92400e',
 
   // Backward-compatible aliases
-  'primary-fixed': 'rgba(34, 197, 94, 0.12)',
-  'primary-fixed-dim': 'rgba(34, 197, 94, 0.06)',
-  'on-primary-fixed': '#22c55e',
-  'on-primary-fixed-variant': '#22c55e',
-  'primary-container': '#22c55e',
+  'primary-fixed': 'rgba(20, 117, 57, 0.10)',
+  'primary-fixed-dim': 'rgba(20, 117, 57, 0.05)',
+  'on-primary-fixed': '#147539',
+  'on-primary-fixed-variant': '#147539',
+  'primary-container': '#147539',
   'on-primary-container': '#ffffff',
   'secondary-container': '#f8fafc',
   'on-secondary-container': '#1e293b',
-  'error-container': 'rgba(239, 68, 68, 0.15)',
-  'on-error-container': '#ef4444',
-  'tertiary-container': 'rgba(34, 197, 94, 0.12)',
-  'on-tertiary-container': '#22c55e',
-  'surface-tint': '#22c55e',
+  'error-container': 'rgba(220, 38, 38, 0.12)',
+  'on-error-container': '#b91c1c',
+  'tertiary-container': 'rgba(20, 117, 57, 0.10)',
+  'on-tertiary-container': '#147539',
+  'surface-tint': '#147539',
   'surface-variant': '#ffffff',
   'inverse-on-surface': '#1e293b',
-  'inverse-primary': '#4ade80',
+  'inverse-primary': '#22c55e',
   'on-secondary': '#1e293b',
   'on-tertiary': '#1e293b',
-  secondary: '#22c55e',
-  tertiary: '#22c55e',
+  secondary: '#147539',
+  tertiary: '#147539',
   'on-background': '#1e293b',
   'on-paper': '#000000',
+
+  // Overlays
+  scrim: 'rgba(15, 23, 42, 0.45)',
+  'surface-overlay': 'rgba(255, 255, 255, 0.94)',
 };
 
 // ---------------------------------------------------------------------------
@@ -93,13 +106,13 @@ export const colors = {
 // ---------------------------------------------------------------------------
 export const interactive = {
   hover: {
-    primary: { backgroundColor: '#15803d' },        // darker green on hover
+    primary: { backgroundColor: '#0f5c2c' },        // darker green on hover (AA)
     surface: { backgroundColor: '#f1f5f9' },
     card: { borderWidth: 1, borderColor: '#22c55e' },
   },
   focus: {
-    primary: { borderWidth: 2, borderColor: '#4ade80' },
-    outline: { borderWidth: 2, borderColor: '#22c55e' },
+    primary: { borderWidth: 2, borderColor: '#147539' },
+    outline: { borderWidth: 2, borderColor: '#147539' },
   },
   pressed: {
     primary: { opacity: 0.88 },
@@ -125,7 +138,7 @@ export const typography = {
   label: {
     lg: { fontSize: 13, lineHeight: 18, fontWeight: '600', fontFamily: 'Inter-SemiBold' },
     md: { fontSize: 12, lineHeight: 16, fontWeight: '600', fontFamily: 'Inter-SemiBold' },
-    sm: { fontSize: 10, lineHeight: 14, fontWeight: '600', fontFamily: 'Inter-SemiBold' },
+    sm: { fontSize: 11, lineHeight: 15, fontWeight: '600', fontFamily: 'Inter-SemiBold' },
   },
   'metric-confidence': {
     fontSize: 28,

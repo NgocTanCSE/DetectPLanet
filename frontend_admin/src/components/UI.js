@@ -7,6 +7,7 @@ import React, { useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -25,10 +26,10 @@ import { MOTION, useReduceMotion } from '../utils/motion';
 
 const TONES = {
   green: { bg: colors.primarySoft, fg: colors.primaryDark },
-  red: { bg: colors.dangerSoft, fg: colors.danger },
-  amber: { bg: colors.warningSoft, fg: '#92400e' },
-  blue: { bg: colors.infoSoft, fg: '#1d4ed8' },
-  purple: { bg: colors.purpleSoft, fg: '#6d28d9' },
+  red: { bg: colors.dangerSoft, fg: colors.dangerText },
+  amber: { bg: colors.warningSoft, fg: colors.warningText },
+  blue: { bg: colors.infoSoft, fg: colors.infoText },
+  purple: { bg: colors.purpleSoft, fg: colors.purpleText },
   slate: { bg: colors.surfaceHigh, fg: colors.textSecondary },
 };
 
@@ -51,6 +52,55 @@ export function Screen({ children, refreshing, onRefresh, contentStyle }) {
     >
       {children}
     </ScrollView>
+  );
+}
+
+/**
+ * Màn hình danh sách dùng FlatList (windowing) — thay cho ScrollView + map.
+ * Header/footer/empty nhận React element để tránh remount ô nhập liệu.
+ */
+export function ListScreen({
+  data,
+  renderItem,
+  keyExtractor,
+  header,
+  footer,
+  empty,
+  refreshing,
+  onRefresh,
+  contentStyle,
+  initialNumToRender = 8,
+  windowSize = 7,
+  ...rest
+}) {
+  return (
+    <FlatList
+      style={styles.screen}
+      contentContainerStyle={[styles.screenContent, contentStyle]}
+      data={data}
+      renderItem={renderItem}
+      keyExtractor={keyExtractor}
+      ListHeaderComponent={header || null}
+      ListFooterComponent={footer || null}
+      ListEmptyComponent={empty || null}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl
+            refreshing={!!refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        ) : undefined
+      }
+      initialNumToRender={initialNumToRender}
+      maxToRenderPerBatch={10}
+      updateCellsBatchingPeriod={50}
+      windowSize={windowSize}
+      removeClippedSubviews={Platform.OS === 'android'}
+      {...rest}
+    />
   );
 }
 
@@ -101,15 +151,16 @@ export function Button({
   loading,
   disabled,
   style,
+  accessibilityLabel,
 }) {
   const palette = {
-    primary: { bg: colors.primary, fg: colors.white, border: colors.primary },
+    primary: { bg: colors.primaryStrong, fg: colors.white, border: colors.primaryStrong },
     secondary: { bg: colors.paper, fg: colors.text, border: colors.borderStrong },
-    danger: { bg: colors.danger, fg: colors.white, border: colors.danger },
+    danger: { bg: colors.dangerStrong, fg: colors.white, border: colors.dangerStrong },
     soft: { bg: colors.primarySoft, fg: colors.primaryDark, border: 'transparent' },
     ghost: { bg: 'transparent', fg: colors.textSecondary, border: 'transparent' },
   }[variant];
-  const height = size === 'sm' ? 34 : 44;
+  const height = size === 'sm' ? 40 : 44;
   const isDisabled = disabled || loading;
   const reduceMotion = useReduceMotion();
   const scale = useRef(new Animated.Value(1)).current;
@@ -139,6 +190,10 @@ export function Button({
       onPressIn={onPressIn}
       onPressOut={onPressOut}
       disabled={isDisabled}
+      hitSlop={size === 'sm' ? 4 : 0}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
+      accessibilityState={{ disabled: isDisabled, busy: !!loading }}
       style={({ pressed }) => [
         styles.button,
         {
@@ -173,7 +228,15 @@ export function Button({
   );
 }
 
-export function IconButton({ name, onPress, color = colors.textSecondary, size = 18, style, disabled }) {
+export function IconButton({
+  name,
+  onPress,
+  color = colors.textSecondary,
+  size = 18,
+  style,
+  disabled,
+  accessibilityLabel,
+}) {
   const reduceMotion = useReduceMotion();
   const scale = useRef(new Animated.Value(1)).current;
 
@@ -202,7 +265,10 @@ export function IconButton({ name, onPress, color = colors.textSecondary, size =
       onPressIn={onPressIn}
       onPressOut={onPressOut}
       disabled={disabled}
-      hitSlop={8}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || name}
+      accessibilityState={{ disabled: !!disabled }}
       style={({ pressed }) => [
         styles.iconButton,
         { opacity: disabled ? 0.4 : reduceMotion && pressed ? 0.6 : 1 },
@@ -271,6 +337,8 @@ export function Input({
         secureTextEntry={secureTextEntry}
         maxLength={maxLength}
         editable={editable}
+        accessibilityLabel={label || placeholder || 'Nhập liệu'}
+        accessibilityHint={hint}
         style={[
           styles.input,
           multiline && styles.inputMultiline,
@@ -293,6 +361,10 @@ export function Select({ label, hint, value, options, onChange, placeholder = 'C
       {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
       <Pressable
         onPress={() => !disabled && setOpen(true)}
+        disabled={!!disabled}
+        accessibilityRole="button"
+        accessibilityLabel={`${label || placeholder}: ${current ? current.label : placeholder}`}
+        accessibilityState={{ disabled: !!disabled, expanded: open }}
         style={({ pressed }) => [
           styles.select,
           { opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
@@ -323,6 +395,9 @@ export function Select({ label, hint, value, options, onChange, placeholder = 'C
                 onChange(opt.value);
                 setOpen(false);
               }}
+              accessibilityRole="button"
+              accessibilityLabel={opt.label}
+              accessibilityState={{ selected: active }}
               style={({ pressed }) => [
                 styles.option,
                 active && { backgroundColor: colors.primarySoft },
@@ -353,6 +428,9 @@ export function ToggleRow({ label, hint, value, onValueChange }) {
         onValueChange={onValueChange}
         trackColor={{ false: colors.borderStrong, true: colors.primary }}
         thumbColor={colors.white}
+        accessibilityLabel={label}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: !!value }}
       />
     </Row>
   );
@@ -372,6 +450,12 @@ export function Tabs({ tabs, value, onChange, style }) {
           <Pressable
             key={tab.key}
             onPress={() => onChange(tab.key)}
+            accessibilityRole="tab"
+            accessibilityLabel={
+              tab.count !== undefined ? `${tab.label}, ${tab.count}` : tab.label
+            }
+            accessibilityState={{ selected: active }}
+            hitSlop={4}
             style={({ pressed }) => [
               styles.tab,
               active && styles.tabActive,
@@ -398,6 +482,10 @@ export function Segmented({ options, value, onChange, style }) {
           <Pressable
             key={String(opt.value)}
             onPress={() => onChange(opt.value)}
+            accessibilityRole="button"
+            accessibilityLabel={opt.label}
+            accessibilityState={{ selected: active }}
+            hitSlop={4}
             style={[styles.segment, active && styles.segmentActive]}
           >
             <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
@@ -423,9 +511,16 @@ export function SearchBar({ value, onChangeText, placeholder = 'Tìm kiếm…',
         returnKeyType="search"
         onSubmitEditing={onSubmitEditing}
         autoCapitalize="none"
+        accessibilityLabel={placeholder}
       />
       {!!value && (
-        <Pressable onPress={() => onChangeText('')} hitSlop={8}>
+        <Pressable
+          onPress={() => onChangeText('')}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Xoá nội dung tìm kiếm"
+          style={styles.searchClear}
+        >
           <Icon name="close" size={15} color={colors.muted} />
         </Pressable>
       )}
@@ -463,10 +558,19 @@ export function Loading({ rows = 3, label = 'Đang tải…' }) {
   );
 }
 
+export function InlineLoading({ label = 'Đang cập nhật…' }) {
+  return (
+    <Row style={styles.inlineLoading} accessibilityLabel={label}>
+      <ActivityIndicator size="small" color={colors.primary} />
+      <Text style={styles.hint}>{label}</Text>
+    </Row>
+  );
+}
+
 export function ErrorBox({ error, onRetry }) {
   if (!error) return null;
   return (
-    <View style={styles.errorBox}>
+    <View style={styles.errorBox} accessibilityRole="alert" accessibilityLiveRegion="polite">
       <Icon name="warning" size={17} color={colors.danger} />
       <Text style={styles.errorText}>{error.message || String(error)}</Text>
       {!!onRetry && (
@@ -519,10 +623,11 @@ export function Avatar({ name, email, size = 40 }) {
 }
 
 export function Pagination({ page, perPage, total, onPage }) {
-  if (!total) return null;
+  if (!total || !perPage) return null;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
-  const from = (page - 1) * perPage + 1;
-  const to = Math.min(total, page * perPage);
+  const safePage = Math.min(Math.max(1, Number(page) || 1), totalPages);
+  const from = (safePage - 1) * perPage + 1;
+  const to = Math.min(total, safePage * perPage);
   return (
     <Row style={styles.pagination}>
       <Text style={styles.paginationText}>
@@ -533,18 +638,18 @@ export function Pagination({ page, perPage, total, onPage }) {
           title="Trước"
           size="sm"
           variant="ghost"
-          disabled={page <= 1}
-          onPress={() => onPage(page - 1)}
+          disabled={safePage <= 1}
+          onPress={() => onPage(safePage - 1)}
         />
         <Text style={styles.paginationText}>
-          {page}/{totalPages}
+          {safePage}/{totalPages}
         </Text>
         <Button
           title="Sau"
           size="sm"
           variant="ghost"
-          disabled={page >= totalPages}
-          onPress={() => onPage(page + 1)}
+          disabled={safePage >= totalPages}
+          onPress={() => onPage(safePage + 1)}
         />
       </Row>
     </Row>
@@ -569,10 +674,21 @@ export function ModalSheet({
   footer,
   maxHeight = '88%',
 }) {
+  const reduceMotion = useReduceMotion();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={reduceMotion ? 'none' : 'slide'}
+      onRequestClose={onClose}
+    >
       <View style={styles.modalRoot}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Đóng hộp thoại"
+        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.modalWrap}
@@ -584,9 +700,10 @@ export function ModalSheet({
                 <Text style={styles.sheetTitle}>{title}</Text>
                 {!!subtitle && <Text style={styles.sheetSub}>{subtitle}</Text>}
               </View>
-              <IconButton name="close" onPress={onClose} />
+              <IconButton name="close" onPress={onClose} accessibilityLabel="Đóng" />
             </View>
             <ScrollView
+              style={styles.sheetScroll}
               contentContainerStyle={styles.sheetBody}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
@@ -645,8 +762,8 @@ export const styles = StyleSheet.create({
   },
   buttonText: { fontFamily: font.semibold },
   iconButton: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -677,7 +794,7 @@ export const styles = StyleSheet.create({
   fieldLabel: { fontFamily: font.semibold, fontSize: 11.5, color: colors.textSecondary },
   fieldHint: { fontFamily: font.regular, fontSize: 10.5, color: colors.muted },
   input: {
-    minHeight: 42,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -690,7 +807,7 @@ export const styles = StyleSheet.create({
   },
   inputMultiline: { minHeight: 92 },
   select: {
-    minHeight: 42,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -722,7 +839,9 @@ export const styles = StyleSheet.create({
   tabs: { gap: 6, paddingVertical: 2 },
   tab: {
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 10,
+    minHeight: 40,
+    justifyContent: 'center',
     borderRadius: radius.full,
     backgroundColor: colors.surfaceLow,
     borderWidth: 1,
@@ -739,7 +858,7 @@ export const styles = StyleSheet.create({
     padding: 3,
     gap: 2,
   },
-  segment: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: radius.sm },
+  segment: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.sm },
   segmentActive: { backgroundColor: colors.paper, ...shadow.card },
   segmentText: { fontFamily: font.medium, fontSize: 11.5, color: colors.textSecondary },
   segmentTextActive: { color: colors.text },
@@ -748,7 +867,7 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 42,
+    height: 44,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -761,6 +880,12 @@ export const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text,
     paddingVertical: 0,
+  },
+  searchClear: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   empty: { alignItems: 'center', paddingVertical: 30, paddingHorizontal: 20 },
@@ -802,9 +927,13 @@ export const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.25)',
+    borderColor: colors.dangerBorder,
   },
-  errorText: { flex: 1, fontFamily: font.regular, fontSize: 11.5, color: '#991c1c' },
+  errorText: { flex: 1, fontFamily: font.regular, fontSize: 11.5, color: colors.dangerText },
+  inlineLoading: {
+    justifyContent: 'center',
+    paddingVertical: 8,
+  },
 
   kv: { gap: 2 },
   kvRow: { flexDirection: 'row', gap: 12, paddingVertical: 5 },
@@ -826,8 +955,10 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.paper,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
+    overflow: 'hidden',
     ...shadow.modal,
   },
+  sheetScroll: { flexShrink: 1 },
   sheetHandle: {
     width: 38,
     height: 4,
@@ -862,6 +993,7 @@ export const styles = StyleSheet.create({
 
 export default {
   Screen,
+  ListScreen,
   Card,
   Section,
   Row,
@@ -878,6 +1010,7 @@ export default {
   SearchBar,
   Empty,
   Loading,
+  InlineLoading,
   ErrorBox,
   KeyValue,
   Avatar,

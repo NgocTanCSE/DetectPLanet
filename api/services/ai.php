@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Cloudflare Workers AI service.
+ * DetectPlanet — Cloudflare Workers AI service.
  * Extracted from api/index.php.
  */
 
@@ -23,6 +23,9 @@ const CF_VISION_PROMPT = 'Bạn là chuyên gia bệnh học thực vật. Hãy 
 'Chỉ nhận diện loài cây THỰC SỰ thấy trong ảnh — không mặc định là cà chua; nếu ảnh không rõ loài, ' .
 'dùng crop="unknown" và crop_label="Chưa xác định". ' .
 'Trả lời bằng JSON thuần, bắt đầu bằng { và kết thúc bằng }.';
+
+const AI_HTTP_MAX_BYTES = 2 * 1024 * 1024; // 2MB — đủ cho JSON phản hồi, chặn response phình to
+const AI_TOTAL_BUDGET_SECONDS = 110.0;    // giữ dưới timeout client ~120s
 
 /**
  * Extract the FIRST complete JSON object from a string, tracking braces while
@@ -93,48 +96,192 @@ function parseLLMJson($text) {
 }
 
 /**
- * Clamp confidence to 0-100 (models sometimes return 0-1 fractions).
+ * Clamp confidence to 0-100.
+ *
+ * Prompt yêu cầu model trả 0-100, nhưng một số model cũ trả phân số 0-1.
+ * Quy ước: chỉ coi là phân số khi 0 < n < 1 (vd 0.5 → 50). Số 1 được hiểu
+ * là 1% (không nhân 100), tránh biến confidence thấp thành 100%.
  */
 function normalizeConfidence($value) {
     $n = is_numeric($value) ? (float) $value : 0.0;
-    if ($n < 0) $n = 0.0;
-    if ($n <= 1.0) $n *= 100;
-    return round(min(100.0, $n), 1);
+    if (!is_finite($n) || $n < 0) $n = 0.0;
+    if ($n > 0.0 && $n < 1.0) $n *= 100.0;
+    if ($n > 100.0) $n = 100.0;
+    return round($n, 1);
 }
 
 /**
  * Force severity into the allowed enum; derive a safe default otherwise.
  */
 function normalizeSeverity($value, $confidence) {
-    $sev = strtolower(trim((string) $value));
+    $sev = is_scalar($value) ? strtolower(trim((string) $value)) : '';
     if (in_array($sev, ['healthy', 'warning', 'danger'], true)) return $sev;
     return $confidence >= 70 ? 'warning' : 'danger';
+}
+
+/**
+ * Cắt chuỗi an toàn về độ dài tối đa.
+ */
+function aiTruncate($value, $max) {
+    if (is_array($value) || is_object($value)) return '';
+    $s = trim((string) $value);
+    return mb_substr($s, 0, $max);
+}
+
+/**
+ * Chuẩn hoá toạ độ phần trăm top/left (0-100) từ output model.
+ * Chấp nhận số (32) hoặc chuỗi "32%"; giá trị rác trả default.
+ */
+function normalizePercentPosition($value, $default = '50%') {
+    if (is_int($value) || is_float($value) || (is_string($value) && is_numeric(trim($value)))) {
+        $n = (float) $value;
+        if (!is_finite($n)) return $default;
+        $n = max(0.0, min(100.0, $n));
+        return round($n, 1) . '%';
+    }
+    if (is_string($value)) {
+        $s = trim($value);
+        if (preg_match('/^(\d{1,3}(?:\.\d+)?)\s*%$/', $s, $m)) {
+            $n = (float) $m[1];
+            if (!is_finite($n)) return $default;
+            $n = max(0.0, min(100.0, $n));
+            return round($n, 1) . '%';
+        }
+    }
+    return $default;
+}
+
+/**
+ * Payload JSON gửi worker self-hosted (`/predict`) — dùng chung với contract
+ * của workers/ai-worker/src/index.js. Ảnh luôn là data URL.
+ */
+function aiWorkerPredictPayload($imageDataUrl, $prompt) {
+    return [
+        'image'       => (string) $imageDataUrl,
+        'prompt'      => (string) $prompt,
+        'max_tokens'  => 2048,
+        'temperature' => 0.3,
+    ];
+}
+
+/**
+ * Payload JSON gửi worker self-hosted (`/chat`). Worker tự prepend system
+ * prompt; `$messages` chỉ chứa user/assistant đã lọc.
+ */
+function aiWorkerChatPayload(array $messages) {
+    return [
+        'messages'    => array_values($messages),
+        'max_tokens'  => 1024,
+        'temperature' => 0.7,
+        'top_p'       => 0.9,
+    ];
+}
+
+/**
+ * POST JSON tới URL bên ngoài với timeout chặt, cURL ưu tiên, giới hạn body.
+ * Không dùng @file_get_contents nuốt lỗi; trả đủ status/body/error để caller log.
+ *
+ * @return array{ok:bool,status:int,body:string,error:string}
+ */
+function aiHttpPostJson($url, array $headers, array $payload, $timeout) {
+    $timeout = max(0.5, (float) $timeout);
+    $json = json_encode($payload);
+    if ($json === false) {
+        return ['ok' => false, 'status' => 0, 'body' => '', 'error' => 'json_encode failed'];
+    }
+    $headerLines = implode("\r\n", $headers);
+    $maxBytes = AI_HTTP_MAX_BYTES;
+    $body = '';
+    $status = 0;
+    $error = '';
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $json,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT_MS     => max(500, (int) round($timeout * 1000)),
+            CURLOPT_CONNECTTIMEOUT => min(8, max(1, (int) ceil($timeout))),
+            CURLOPT_WRITEFUNCTION  => function ($ch, $chunk) use (&$body, $maxBytes) {
+                if (strlen($body) + strlen($chunk) > $maxBytes) return 0;
+                $body .= $chunk;
+                return strlen($chunk);
+            },
+        ]);
+        $ok = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $error = curl_error($ch);
+        curl_close($ch);
+        if ($ok === false) {
+            return ['ok' => false, 'status' => $status, 'body' => $body, 'error' => $error ?: 'curl failed'];
+        }
+        return ['ok' => true, 'status' => $status, 'body' => $body, 'error' => ''];
+    }
+
+    $ctx = stream_context_create(['http' => [
+        'method'          => 'POST',
+        'header'          => $headerLines . "\r\n",
+        'content'         => $json,
+        'timeout'         => $timeout,
+        'ignore_errors'   => true,
+        'follow_location' => 0,
+    ]]);
+    $fp = @fopen($url, 'r', false, $ctx);
+    if ($fp === false) {
+        $last = error_get_last();
+        return ['ok' => false, 'status' => 0, 'body' => '', 'error' => $last['message'] ?? 'stream request failed'];
+    }
+    $meta = stream_get_meta_data($fp);
+    foreach (($meta['wrapper_data'] ?? []) as $h) {
+        if (is_string($h) && preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $status = (int) $m[1];
+    }
+    $body = stream_get_contents($fp, $maxBytes + 1);
+    fclose($fp);
+    if ($body === false) $body = '';
+    if (strlen($body) > $maxBytes) {
+        return ['ok' => false, 'status' => $status, 'body' => '', 'error' => 'response too large'];
+    }
+    return ['ok' => true, 'status' => $status, 'body' => $body, 'error' => ''];
 }
 
 /**
  * Raw POST to the Cloudflare Workers AI REST endpoint.
  * Returns decoded JSON array (with 'success' key) or null on network failure.
  */
-function cfAiRun($model, array $payload) {
+function cfAiRun($model, array $payload, $timeout = null) {
     global $AI;
     if ($AI['account_id'] === '' || $AI['api_token'] === '') return null;
+
+    $callTimeout = $timeout !== null ? (float) $timeout : (float) $AI['timeout'];
+    if ($callTimeout <= 0) return null;
+
     $url = 'https://api.cloudflare.com/client/v4/accounts/' . rawurlencode($AI['account_id'])
          . '/ai/run/' . $model;
     $headers = [
         'Content-Type: application/json',
         'Authorization: Bearer ' . $AI['api_token'],
     ];
-    $ctx = stream_context_create(['http' => [
-        'method'         => 'POST',
-        'header'         => implode("\r\n", $headers) . "\r\n",
-        'content'        => json_encode($payload),
-        'timeout'        => $AI['timeout'],
-        'ignore_errors'  => true,
-    ]]);
-    $resp = @file_get_contents($url, false, $ctx);
-    if ($resp === false) return null;
-    $data = json_decode($resp, true);
-    return is_array($data) ? $data : null;
+
+    $resp = aiHttpPostJson($url, $headers, $payload, $callTimeout);
+    if (!$resp['ok']) {
+        error_log('[ai] HTTP request to ' . $model . ' failed: ' . $resp['error']);
+        return null;
+    }
+    $data = json_decode($resp['body'], true);
+    if (!is_array($data)) {
+        error_log('[ai] invalid JSON from ' . $model . ' (HTTP ' . $resp['status'] . ')');
+        return null;
+    }
+    if ($resp['status'] < 200 || $resp['status'] >= 300) {
+        if (empty($data['errors'])) {
+            $data['errors'] = [['message' => 'HTTP ' . $resp['status']]];
+        }
+        $data['success'] = false;
+    }
+    return $data;
 }
 
 /**
@@ -154,20 +301,32 @@ function aiDiagnose($imageDataUrl, $cropHint = null) {
             . '", "crop_label":"' . $cropHint['label'] . '", và chỉ nêu các bệnh phổ biến trên cây này.'
             . ' Tuyệt đối không đổi sang loài cây khác.';
     }
+
+    $startedAt = microtime(true);
+    $deadline = $startedAt + AI_TOTAL_BUDGET_SECONDS;
+
     // Legacy override: a self-hosted worker deployment (AI_ENDPOINT full URL).
     if ($AI['endpoint'] !== '') {
         $headers = ['Content-Type: application/json'];
         if ($AI['bearer'] !== '') $headers[] = 'Authorization: Bearer ' . $AI['bearer'];
-        $ctx = stream_context_create(['http' => [
-            'method' => 'POST', 'header' => implode("\r\n", $headers) . "\r\n",
-            'content' => json_encode(['image' => $imageDataUrl]),
-            'timeout' => $AI['timeout'], 'ignore_errors' => true,
-        ]]);
-        $resp = @file_get_contents($AI['endpoint'], false, $ctx);
-        $data = $resp === false ? null : json_decode($resp, true);
-        if (is_array($data) && !empty($data['disease'])) {
+        $timeout = min(max(1.0, (float) $AI['timeout']), AI_TOTAL_BUDGET_SECONDS);
+        $resp = aiHttpPostJson(
+            $AI['endpoint'],
+            $headers,
+            aiWorkerPredictPayload($imageDataUrl, $prompt),
+            $timeout
+        );
+        if (!$resp['ok']) {
+            error_log('[aiDiagnose] legacy endpoint failed: ' . $resp['error']);
+            return ['ok' => false, 'prediction' => null, 'error' => 'AI worker không phản hồi hợp lệ.'];
+        }
+        $data = json_decode($resp['body'], true);
+        if ($resp['status'] >= 200 && $resp['status'] < 300
+            && is_array($data) && !empty($data['disease'])
+        ) {
             return ['ok' => true, 'prediction' => normalizePrediction($data), 'error' => null];
         }
+        error_log('[aiDiagnose] legacy endpoint invalid response (HTTP ' . $resp['status'] . ')');
         return ['ok' => false, 'prediction' => null, 'error' => 'AI worker không phản hồi hợp lệ.'];
     }
 
@@ -181,21 +340,23 @@ function aiDiagnose($imageDataUrl, $cropHint = null) {
         if ($candidate && !in_array($candidate, $models, true)) $models[] = $candidate;
     }
 
-    $startedAt = time();
     $lastError = 'Không thể phân tích phản hồi của model.';
 
     foreach ($models as $model) {
         for ($attempt = 1; $attempt <= 2; $attempt++) {
-            // Keep the whole request under the client's 120s timeout.
-            if ((time() - $startedAt) > 100) break 2;
-            if ($attempt > 1 && (time() - $startedAt) > 45) break;
+            $remaining = $deadline - microtime(true);
+            if ($remaining < 3.0) break 2;
+            $elapsed = microtime(true) - $startedAt;
+            if ($attempt > 1 && $elapsed > 45.0) break;
 
+            // Luôn truyền timeout còn lại để tổng thời gian không vượt ngân sách.
+            $callTimeout = min(max(1.0, (float) $AI['timeout']), $remaining);
             $cf = cfAiRun($model, [
                 'prompt'      => $prompt,
                 'image'       => $imageDataUrl,
                 'max_tokens'  => 2048,
                 'temperature' => 0.3,
-            ]);
+            ], $callTimeout);
             if ($cf === null) {
                 $lastError = 'Không thể kết nối Cloudflare Workers AI.';
                 break; // network issue — let the fallback model try
@@ -237,15 +398,11 @@ function normalizePrediction(array $p) {
         foreach (array_slice($p['regions'], 0, 8) as $i => $r) {
             if (!is_array($r)) continue;
             $rc = normalizeConfidence($r['confidence'] ?? 0);
-            $top  = $r['top']  ?? '50%';
-            $left = $r['left'] ?? '50%';
-            if (is_numeric($top))  $top  .= '%';
-            if (is_numeric($left)) $left .= '%';
             $detections[] = [
                 'id'         => 'd' . ($i + 1),
-                'top'        => (string) $top,
-                'left'       => (string) $left,
-                'confidence' => confStr($rc) . '%',
+                'top'        => normalizePercentPosition($r['top'] ?? null, '50%'),
+                'left'       => normalizePercentPosition($r['left'] ?? null, '50%'),
+                'confidence' => number_format($rc, 1) . '%',
                 'severity'   => normalizeSeverity($r['severity'] ?? '', $rc),
             ];
         }
@@ -256,8 +413,8 @@ function normalizePrediction(array $p) {
         foreach (array_slice($p['topk'], 0, 5) as $t) {
             if (!is_array($t)) continue;
             $topk[] = [
-                'label'         => (string) ($t['label'] ?? ''),
-                'display_label' => (string) ($t['display_label'] ?? $t['label'] ?? ''),
+                'label'         => aiTruncate($t['label'] ?? '', 120),
+                'display_label' => aiTruncate($t['display_label'] ?? $t['label'] ?? '', 160),
                 'score'         => normalizeConfidence($t['score'] ?? 0),
             ];
         }
@@ -266,8 +423,8 @@ function normalizePrediction(array $p) {
     // Vision models often translate disease names literally, e.g.
     // "Sheath blight" → "Bệnh thối sheath"; map the common ones to the
     // Vietnamese names farmers actually use.
-    $diseaseEn = strtolower((string) ($p['disease'] ?? ''));
-    $diseaseVi = (string) ($p['disease_label'] ?? $p['disease'] ?? 'Chưa xác định');
+    $diseaseEn = mb_strtolower(aiTruncate($p['disease'] ?? '', 120), 'UTF-8');
+    $diseaseVi = aiTruncate($p['disease_label'] ?? $p['disease'] ?? 'Chưa xác định', 120);
     $viNames = [
         'sheath blight'         => 'Bệnh khô vằn',
         'rice blast'            => 'Bệnh đạo ôn',
@@ -290,14 +447,14 @@ function normalizePrediction(array $p) {
     }
 
     return [
-        'crop'           => (string) ($p['crop'] ?? 'plant'),
-        'crop_label'     => (string) ($p['crop_label'] ?? $p['crop'] ?? 'Cây trồng'),
-        'disease'        => (string) ($p['disease'] ?? $p['disease_label'] ?? 'Unknown'),
-        'disease_label'  => $diseaseVi,
-        'pathogen'       => (string) ($p['pathogen'] ?? ''),
+        'crop'           => aiTruncate($p['crop'] ?? 'plant', 80) ?: 'plant',
+        'crop_label'     => aiTruncate($p['crop_label'] ?? $p['crop'] ?? 'Cây trồng', 120) ?: 'Cây trồng',
+        'disease'        => aiTruncate($p['disease'] ?? $p['disease_label'] ?? 'Unknown', 120) ?: 'Unknown',
+        'disease_label'  => $diseaseVi !== '' ? $diseaseVi : 'Chưa xác định',
+        'pathogen'       => aiTruncate($p['pathogen'] ?? '', 160),
         'severity'       => $severity,
         'confidence'     => $confidence,
-        'recommendation' => (string) ($p['recommendation'] ?? 'Vui lòng tham khảo chuyên gia bán địa phương.'),
+        'recommendation' => aiTruncate($p['recommendation'] ?? 'Vui lòng tham khảo chuyên gia bán địa phương.', 2000),
         'detections'     => $detections,
         'topk'           => $topk,
     ];
@@ -322,7 +479,7 @@ function aiChat(array $messages) {
 
     $system = [[
         'role' => 'system',
-        'content' => 'Bạn là trợ lý khuyến nông của AgriScan AI, chuyên về bệnh cây trồng và canh tác. '
+        'content' => 'Bạn là trợ lý khuyến nông của DetectPlanet, chuyên về bệnh cây trồng và canh tác. '
             . 'Trả lời ngắn gọn, thực tế, bằng tiếng Việt, dùng gạch đầu dòng khi liệt kê bước xử lý. '
             . 'Ưu tiên biện pháp canh tác và sinh học (IPM); khi cần thuốc bảo vệ thực vật thì nêu hoạt chất '
             . 'phổ biến, nhắc dùng đúng liều theo nhãn và đúng thời gian cách ly. '
@@ -333,16 +490,21 @@ function aiChat(array $messages) {
     if ($AI['chat_endpoint'] !== '') {
         $headers = ['Content-Type: application/json'];
         if ($AI['bearer'] !== '') $headers[] = 'Authorization: Bearer ' . $AI['bearer'];
-        $ctx = stream_context_create(['http' => [
-            'method' => 'POST', 'header' => implode("\r\n", $headers) . "\r\n",
-            'content' => json_encode(['messages' => $clean]),
-            'timeout' => $AI['timeout'], 'ignore_errors' => true,
-        ]]);
-        $resp = @file_get_contents($AI['chat_endpoint'], false, $ctx);
-        $data = $resp === false ? null : json_decode($resp, true);
-        if (is_array($data) && !empty($data['content'])) {
+        $timeout = min(max(1.0, (float) $AI['timeout']), AI_TOTAL_BUDGET_SECONDS);
+        $resp = aiHttpPostJson($AI['chat_endpoint'], $headers, aiWorkerChatPayload($clean), $timeout);
+        if (!$resp['ok']) {
+            error_log('[aiChat] legacy endpoint failed: ' . $resp['error']);
+            return ['ok' => false, 'reply' => null, 'error' => 'AI chat worker không phản hồi.'];
+        }
+        $data = json_decode($resp['body'], true);
+        if ($resp['status'] >= 200 && $resp['status'] < 300
+            && is_array($data)
+            && isset($data['content']) && is_string($data['content'])
+            && trim($data['content']) !== ''
+        ) {
             return ['ok' => true, 'reply' => (string) $data['content'], 'error' => null];
         }
+        error_log('[aiChat] legacy endpoint invalid response (HTTP ' . $resp['status'] . ')');
         return ['ok' => false, 'reply' => null, 'error' => 'AI chat worker không phản hồi.'];
     }
 
@@ -351,7 +513,7 @@ function aiChat(array $messages) {
         'max_tokens'  => 1024,
         'temperature' => 0.7,
         'top_p'       => 0.9,
-    ]);
+    ], min(max(1.0, (float) $AI['timeout']), AI_TOTAL_BUDGET_SECONDS));
     if ($cf === null) {
         return ['ok' => false, 'reply' => null, 'error' => 'Không thể kết nối Cloudflare Workers AI.'];
     }

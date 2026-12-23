@@ -6,9 +6,11 @@
   "scripts": {
     "start": "react-native start",
     "check:name": "node scripts/check-app-registry-name.js",
+    "verify": "bash scripts/verify-static.sh",
     "android": "react-native run-android",
     "android:reverse": "adb reverse tcp:8081 tcp:8081 && adb reverse tcp:1887 tcp:1887",
     "android:release": "cd android && ./gradlew assembleRelease",
+    "android:install": "cd android && ./gradlew assembleRelease && adb install -r app/build/outputs/apk/release/app-release.apk",
     "emu": "emulator -avd dtct -no-audio -no-boot-anim",
     "up": "./up.sh",
     "up:build": "./up.sh build",

@@ -56,39 +56,23 @@ export function fmtPercent(value, digits = 1) {
   return `${n.toFixed(digits).replace('.', ',')}%`;
 }
 
-export function fmtCompact(value) {
-  const n = Number(value) || 0;
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace('.', ',')}tr`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1).replace('.', ',')}k`;
-  return fmtNumber(n);
-}
-
-export function toDateInput(value) {
-  const d = toDate(value);
-  if (!d) return '';
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-export function todayISO() {
-  return toDateInput(new Date());
-}
-
-export function daysAgoISO(days) {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return toDateInput(d);
+/** Kiểm tra chuỗi ngày dạng YYYY-MM-DD hợp lệ. */
+export function isValidIsoDate(value) {
+  const text = String(value || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const [y, m, d] = text.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return (
+    date.getUTCFullYear() === y &&
+    date.getUTCMonth() === m - 1 &&
+    date.getUTCDate() === d
+  );
 }
 
 export const SEVERITY_LABEL = {
   healthy: 'Khỏe',
   warning: 'Cảnh báo',
   danger: 'Nguy hiểm',
-};
-
-export const SEVERITY_TONE = {
-  healthy: 'green',
-  warning: 'amber',
-  danger: 'red',
 };
 
 export const STATUS_LABEL = {
@@ -105,20 +89,6 @@ export const STATUS_LABEL = {
   failed: 'Lỗi',
 };
 
-export const STATUS_TONE = {
-  active: 'green',
-  suspended: 'amber',
-  deleted: 'slate',
-  pending: 'amber',
-  verified: 'green',
-  rejected: 'slate',
-  approved: 'green',
-  published: 'green',
-  processing: 'blue',
-  done: 'green',
-  failed: 'red',
-};
-
 export const SOURCE_LABEL = {
   manual: 'Thủ công',
   weather: 'Thời tiết',
@@ -132,12 +102,6 @@ export const NOTIFICATION_TYPE_LABEL = {
   success: 'Thành công',
   error: 'Lỗi',
   alert: 'Cảnh báo dịch',
-};
-
-export const SCAN_STATUS_LABEL = {
-  processing: 'Đang xử lý',
-  done: 'Hoàn tất',
-  failed: 'Lỗi',
 };
 
 export function severityLabel(value) {
@@ -160,7 +124,9 @@ export function targetLabel(target, value, crops = []) {
   if (target === 'all') return 'Tất cả người dùng';
   if (target === 'province') return `Tỉnh: ${value}`;
   if (target === 'crop') {
-    const crop = crops.find((c) => String(c.id) === String(value));
+    const crop = crops.find(
+      (c) => String(c.slug) === String(value) || String(c.id) === String(value),
+    );
     return `Cây trồng: ${crop ? crop.label : value}`;
   }
   if (target === 'user') return `Người dùng #${value}`;
@@ -171,13 +137,6 @@ export function truncate(text, max = 120) {
   const value = String(text || '').trim();
   if (value.length <= max) return value;
   return `${value.slice(0, max - 1)}…`;
-}
-
-export function initials(name, email) {
-  const source = String(name || email || '?').trim();
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-  return source.slice(0, 2).toUpperCase();
 }
 
 export function absoluteUrl(base, url) {

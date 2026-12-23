@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Result controller.
+ * DetectPlanet — Result controller.
  * GET /result/latest, GET /result/{id}
  */
 
@@ -18,21 +18,28 @@ class ResultController {
         $uid = getUserIdFromToken();
         $scope = userScope($uid);
 
-        if ($target === 'result/latest' || preg_match('#^result/([A-Za-z0-9_\-]+)$#', $target, $m)) {
-            $scanId = (!empty($m[1]) && $m[1] !== 'latest') ? $m[1] : null;
+        $isLatest = ($target === 'result' || $target === 'result/latest');
+        if ($isLatest || preg_match('#^result/([A-Za-z0-9_\-]+)$#', $target, $m)) {
+            $scanId = (!$isLatest && !empty($m[1]) && $m[1] !== 'latest') ? $m[1] : null;
 
             if ($scanId) {
+                // Guest scans are stored with user_id NULL; authenticated users
+                // may only open their own scans. Never fall back to another
+                // user's scan when the request is anonymous.
+                $ownerClause = $uid === null
+                    ? 'AND user_id IS NULL'
+                    : 'AND user_id = ' . (int) $uid;
                 $stmt = $pdo->prepare("SELECT id, crop_label AS crop, disease, pathogen, image, confidence, severity, created_at,
                                                recommendation, status_spread AS spread, status_stage AS stage, status_loss AS loss,
                                                is_saved
-                                         FROM scans WHERE id=? $scope LIMIT 1");
+                                         FROM scans WHERE id=? AND deleted_at IS NULL $ownerClause LIMIT 1");
                 $stmt->execute([$scanId]);
                 $row = $stmt->fetch();
             } else {
                 $row = $pdo->query("SELECT id, crop_label AS crop, disease, pathogen, image, confidence, severity, created_at,
                                            recommendation, status_spread AS spread, status_stage AS stage, status_loss AS loss,
                                            is_saved
-                                     FROM scans WHERE scan_status='done' $scope ORDER BY created_at DESC LIMIT 1")->fetch();
+                                     FROM scans WHERE scan_status='done' AND deleted_at IS NULL $scope ORDER BY created_at DESC LIMIT 1")->fetch();
             }
 
             if (!$row) {

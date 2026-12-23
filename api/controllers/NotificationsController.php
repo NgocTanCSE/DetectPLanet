@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Thông báo trong app (GĐ4a).
+ * DetectPlanet — Thông báo trong app (GĐ4a).
  *
  *   GET  /notifications?limit=50     — danh sách thông báo của tôi
  *   GET  /notifications/unread-count — số chưa đọc (badge)
@@ -84,8 +84,11 @@ class NotificationsController {
 
     private function markRead($uid) {
         global $pdo;
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
         $id = trim((string) ($body['id'] ?? ''));
+        if (mb_strlen($id) > 64) {
+            sendJson(['error' => 'invalid id', 'message' => 'Mã thông báo không hợp lệ.'], 400);
+        }
 
         if ($id !== '') {
             $pdo->prepare(

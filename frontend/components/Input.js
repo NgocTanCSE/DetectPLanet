@@ -4,13 +4,15 @@
  */
 
 /**
- * AgriScan AI — Input component
+ * DetectPlanet — Input component
  *
  * Ô nhập liệu có viền, placeholder màu nhạt, tập trung vào tính đọc được.
+ * Hỗ trợ multiline, maxLength, autoFocus, accessibilityLabel; viền focus
+ * hiển thị trên cả mobile lẫn web.
  */
 import React, { useState } from 'react';
 import { View, TextInput, StyleSheet, Platform } from 'react-native';
-import { colors, radius, spacing, interactive } from '../utils/theme';
+import { colors, radius, interactive } from '../utils/theme';
 
 const isWeb = Platform.OS === 'web';
 
@@ -24,19 +26,36 @@ export const Input = ({
   keyboardType,
   returnKeyType,
   onSubmitEditing,
+  multiline = false,
+  numberOfLines,
+  maxLength,
+  autoFocus = false,
+  autoCapitalize,
+  autoCorrect,
+  accessibilityLabel,
+  accessibilityHint,
   maxHeight,
   minHeight,
   style,
   containerStyle,
-  numberOfLines,
+  ...rest
 }) => {
   const [focused, setFocused] = useState(false);
-  const [hovered, setHovered] = useState(false);
 
   return (
-    <View style={[styles.wrapper, containerStyle]}>
+    <View
+      style={[
+        styles.wrapper,
+        focused && styles.wrapperFocused,
+        containerStyle,
+      ]}>
       <TextInput
-        style={[styles.input, style, focused && isWeb && interactive.focus.outline]}
+        style={[
+          styles.input,
+          multiline && styles.inputMultiline,
+          style,
+          focused && isWeb && interactive.focus.outline,
+        ]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -46,14 +65,21 @@ export const Input = ({
         keyboardType={keyboardType}
         returnKeyType={returnKeyType}
         onSubmitEditing={onSubmitEditing}
+        multiline={multiline}
+        numberOfLines={numberOfLines}
+        maxLength={maxLength}
+        autoFocus={autoFocus}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        accessibilityLabel={accessibilityLabel || placeholder}
+        accessibilityHint={accessibilityHint}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onMouseEnter={() => isWeb && setHovered(true)}
-        onMouseLeave={() => isWeb && setHovered(false)}
         maxHeight={maxHeight}
         minHeight={minHeight}
-        numberOfLines={numberOfLines}
         selectionColor={colors.primary}
+        textAlignVertical={multiline ? 'top' : 'center'}
+        {...rest}
       />
     </View>
   );
@@ -66,6 +92,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.outline,
   },
+  wrapperFocused: {
+    borderColor: colors.primary,
+    backgroundColor: colors.paper,
+  },
   input: {
     color: colors['on-surface'],
     fontSize: 15,
@@ -75,6 +105,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 44,
     flex: 1,
+  },
+  inputMultiline: {
+    minHeight: 80,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
 });
 

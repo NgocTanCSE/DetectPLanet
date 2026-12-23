@@ -10,10 +10,9 @@ Cloudflare để so sánh.
 - Colab chỉ cần **tài khoản Google** (miễn phí, không cần thẻ thanh toán).
 - Các dataset HF dùng trong script đều **public, không gated** → không cần đăng
   nhập HF, không cần token.
-- Bộ 5.932 ảnh gốc và 74 ảnh test Việt Nam đã có sẵn trên máy bạn. Mình đã copy sẵn bản
-  làm việc vào `DetectPLanet/ml/data/raw/` (`benh_lua.zip`, `dsvn_dl.zip`, đã gitignore),
-  bản gốc vẫn giữ ở `AgriScanLab/.research_data/`. Chỉ cần upload 2 zip lên Google Drive
-  một lần, không cần Kaggle.
+- Bộ 5.932 ảnh gốc và 74 ảnh test Việt Nam đã có sẵn trong repo:
+  `DetectPLanet/ml/data/raw/` (`benh_lua.zip`, `dsvn_dl.zip`, đã gitignore).
+  Chỉ cần upload 2 zip lên Google Drive một lần, không cần Kaggle.
 - Pretrained model DINOv2/ConvNeXt được `timm` tải tự động từ HF public, không
   cần token.
 
@@ -59,7 +58,7 @@ MyDrive/dsvn_dl.zip         # copy sẵn ở DetectPLanet/ml/data/raw/
 ### Cách khuyến nghị (giữ group chụp gốc + có healthy)
 
 1. Upload 2 file này từ máy lên Google Drive (MyDrive) — bản copy đã nằm ở
-   `DetectPLanet/ml/data/raw/` (gitignored), bản gốc ở `AgriScanLab/.research_data/`:
+   `DetectPLanet/ml/data/raw/` (gitignored):
    - `DetectPLanet/ml/data/raw/benh_lua.zip`
    - `DetectPLanet/ml/data/raw/dsvn_dl.zip`
 2. Trên Colab, notebook sẽ giải nén đúng layout:
@@ -78,7 +77,7 @@ $DATA_ROOT/
 # cài thư viện (notebook đã tự cài)
 pip install -r ml/requirements.txt
 
-export DATA_ROOT=/content/drive/MyDrive/agriscan_data
+export DATA_ROOT=/content/drive/MyDrive/detectplanet_data
 
 # Bắt buộc để có healthy: tải Paddy Doctor (public, no login/token)
 python ml/scripts/download_hf.py --config ml/configs/rice.yaml --datasets paddy_doctor
@@ -141,7 +140,7 @@ Mở `ml/notebooks/colab_train.ipynb` trên Colab. Chọn
    - Clone GitHub: `!git clone https://github.com/<user>/DetectPLanet.git /content/DetectPLanet`
      (hoặc upload zip repo lên Drive rồi giải nén).
    - `pip install -r ml/requirements.txt`.
-4. **Set DATA_ROOT:** `%env DATA_ROOT=/content/drive/MyDrive/agriscan_data`.
+4. **Set DATA_ROOT:** `%env DATA_ROOT=/content/drive/MyDrive/detectplanet_data`.
 5. **Copy dữ liệu + tải HF:** cell đã có sẵn lệnh giải nén `benh_lua.zip`,
    `dsvn_dl.zip` và `download_hf.py --datasets paddy_doctor`.
 6. **Tạo manifest + split:**
@@ -225,10 +224,22 @@ zip -qr /content/drive/MyDrive/detectplanet_ml_$RUN.zip \
 ## Model đã train (ConvNeXt-Tiny)
 
 > **Lưu ý:** file `model.onnx` **không được lưu trong git** (tránh commit binary lớn / giới
-> hạn GitHub). Trước khi dùng model, hãy tự đặt file ONNX INT8 (~28 MB) vào đúng đường dẫn
-> `ml/outputs/export/convnext_tiny_ft/model.onnx` (lấy từ artifact Colab/Drive hoặc
-> export lại từ `best.pt` bằng `ml/scripts/export_onnx.py`). Repo chỉ lưu metadata,
-> báo cáo và kết quả đánh giá.
+> hạn GitHub). Bản backup của `model.onnx` (INT8 ~28 MB), `model_fp32.onnx` (~107 MB) và
+> `best.pt` (~107 MB) nằm ở GitHub Release
+> [`ml-convnext-tiny-v1`](https://github.com/NgocTanCSE/DetectPlanet/releases/tag/ml-convnext-tiny-v1).
+> Tải về đúng đường dẫn:
+>
+> ```bash
+> mkdir -p ml/outputs/export/convnext_tiny_ft ml/outputs/runs/convnext_tiny_ft
+> BASE=https://github.com/NgocTanCSE/DetectPlanet/releases/download/ml-convnext-tiny-v1
+> curl -L -o ml/outputs/export/convnext_tiny_ft/model.onnx      "$BASE/model.onnx"
+> curl -L -o ml/outputs/export/convnext_tiny_ft/model_fp32.onnx "$BASE/model_fp32.onnx"
+> curl -L -o ml/outputs/runs/convnext_tiny_ft/best.pt           "$BASE/best.pt"
+> ```
+>
+> Hoặc export lại từ `best.pt` bằng `ml/scripts/export_onnx.py`. Repo chỉ lưu metadata,
+> báo cáo và kết quả đánh giá. Dữ liệu train (`ml/data/raw/*.zip`) cũng nằm trong Release
+> trên (asset `benh_lua.zip`, `dsvn_dl.zip`).
 
 Các artifact có trong repo:
 
@@ -291,7 +302,7 @@ Script gửi ảnh lên Cloudflare và tốn quota; thử `--max-images 10` trư
 
 | Lỗi | Cách xử lý |
 |---|---|
-| `DATA_ROOT is not set` | Chạy `%env DATA_ROOT=/content/drive/MyDrive/agriscan_data` |
+| `DATA_ROOT is not set` | Chạy `%env DATA_ROOT=/content/drive/MyDrive/detectplanet_data` |
 | `missing directory .../rice_leaf` | Chưa giải nén `benh_lua.zip` đúng layout hoặc dùng `rice_leaf_hf` |
 | `No module named datasets` | Chạy lại `pip install -r ml/requirements.txt`, restart runtime |
 | Hugging Face lỗi mạng/401 | Các dataset này public; kiểm tra internet Colab, không dán token |

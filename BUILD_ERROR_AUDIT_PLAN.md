@@ -1,9 +1,25 @@
-# AgriScan AI — Build Error Audit & Fix Plan
+# DetectPlanet — Build Error Audit & Fix Plan
 
 > Scope: Full project scan for **build errors** across the React Native CLI
 > app (`frontend/`), native Android (`android/`), config files, and shared
 > source.  
-> Status: Phase 1 (Audit) complete; issues catalogued below in priority order.
+> Status: **historical** — snapshot lúc audit ban đầu (Phase 1). Nhiều mục bên
+> dưới đã được xử lý sau đó (`IconButton` barrel, deep-link OAuth trong
+> AndroidManifest, font TTF trong `android/app/src/main/assets/fonts/`, ...).
+> Dùng `npm run verify` và `node scripts/check-contracts.js` cho trạng thái hiện
+> tại; file này giữ lại làm lịch sử, không phải checklist hiện hành.
+
+---
+
+## 0. Trạng thái hiện tại (historical note)
+
+- `frontend/components/index.js` đã export `IconButton` đúng (named export).
+- Hai manifest (`android/` và `frontend_admin/android/`) đã có deep-link
+  `com.agriscan.ai://auth` và ghi cứng `usesCleartextTraffic="true"`.
+- `android/app/src/main/assets/fonts/` đã có đủ font TTF; `jsconfig.json` đã
+  cập nhật khi thêm/sửa screen.
+- Các mục Medium/Low còn lại chỉ là ghi chú lịch sử; kiểm tra code hiện tại
+  trước khi hành động.
 
 ---
 
@@ -12,11 +28,11 @@
 | Area | Files Scanned | Issues Found | Status |
 |------|-------------|-------------|--------|
 | JS syntax validation | 32 files | 0 syntax errors | ✅ Pass |
-| Import path resolution | 12 screens, 14 components, 3 services, 2 utils, App.js, icons.js | 4 path errors | ⚠️ 1 fixed, 3 remaining |
-| Export/import consistency | All barrels + screens | 1 mismatch | ⚠️ Needs fix |
+| Import path resolution | 12 screens, 14 components, 3 services, 2 utils, App.js, icons.js | 4 path errors | ✅ Fixed (historical) |
+| Export/import consistency | All barrels + screens | 1 mismatch | ✅ Fixed (historical) |
 | Dependency presence | package.json vs imports | All packages installed | ✅ Pass |
 | Native module linking | Android settings.gradle + build.gradle | Autolink configured | ✅ Pass |
-| Android native config | Manifest, resources, MainActivity | 2 issues | ⚠️ Needs fix |
+| Android native config | Manifest, resources, MainActivity | 2 issues | ✅ Fixed (historical) |
 | Metro / Babel config | metro.config.js, babel.config.js | OK | ✅ Pass |
 
 ---
@@ -62,7 +78,7 @@
 
 ### Phase A: Fix Critical Build Errors (5 min)
 1. **✅ DONE** — `AlertScreen.js` import paths (`../../` → `../`)  
-2. **TODO** — Fix `IconButton` barrel export in `components/index.js`
+2. **✅ DONE (historical)** — Fix `IconButton` barrel export in `components/index.js`
 
 ### Phase B: Verify Bundle Compiles (5 min)
 3. Start Metro with `--reset-cache` and fetch `index.bundle`  
@@ -72,7 +88,7 @@
    ```
    Expected: bundle output with no "Unable to resolve module" errors.
 
-### Phase C: Fix High-Priority Native Issues (10 min)
+### Phase C: Fix High-Priority Native Issues (10 min) — ✅ đã xử lý (historical)
 4. Add deep-link intent-filter to `AndroidManifest.xml` for `com.agriscan.ai://auth`  
 5. Create `android/app/src/main/assets/fonts/` directory and place TTF files
 
@@ -96,9 +112,9 @@
       `react-native-safe-area-context` — all installed and autolinked
 - [x] `metro.config.js` and `babel.config.js` are valid
 - [x] `app.json` + `index.js` entry point resolves correctly
-- [todotxt] Bundle compiles via `index.bundle` fetch (will re-verify after Phase A fix)
-- [ ] `AndroidManifest.xml` has OAuth deep-link intent-filter
-- [ ] Custom font TTF assets present in `android/app/src/main/assets/fonts/`
+- [todotxt] Bundle compiles via `index.bundle` fetch (historical — sẽ re-verify bằng build thực tế)
+- [x] `AndroidManifest.xml` has OAuth deep-link intent-filter (đã thêm; historical)
+- [x] Custom font TTF assets present in `android/app/src/main/assets/fonts/` (đã có; historical)
 
 ---
 

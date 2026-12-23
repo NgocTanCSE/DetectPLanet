@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: số liệu tổng hợp + sinh báo cáo bằng AI.
+ * DetectPlanet — Admin: số liệu tổng hợp + sinh báo cáo bằng AI.
  *
  * Dùng chung cho:
  *   - POST /admin/ai/summary        (xem trước, không lưu)
@@ -20,9 +20,52 @@ require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/ai.php';
 
 /**
+ * Chuẩn hoá/clamp khoảng ngày [from, to] (YYYY-MM-DD):
+ *  - sai định dạng → 7 ngày gần nhất;
+ *  - đảo ngược → đổi lại cho đúng thứ tự;
+ *  - tương lai → kẹp về hôm nay;
+ *  - tối đa 366 ngày (kể cả 2 đầu) để tránh truy vấn/tổng hợp quá lớn.
+ */
+function adminNormalizePeriod($from, $to) {
+    $tz = new DateTimeZone('Asia/Ho_Chi_Minh');
+    $today = new DateTimeImmutable('today', $tz);
+
+    $parse = function ($value) use ($tz) {
+        $value = trim((string) $value);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) return null;
+        $d = DateTimeImmutable::createFromFormat('!Y-m-d', $value, $tz);
+        if (!$d) return null;
+        $errors = DateTimeImmutable::getLastErrors();
+        if (is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0)) {
+            return null;
+        }
+        return $d->format('Y-m-d') === $value ? $d : null;
+    };
+
+    $f = $parse($from);
+    $t = $parse($to);
+    if (!$f || !$t) {
+        $t = $today;
+        $f = $today->sub(new DateInterval('P6D'));
+    }
+    if ($f > $t) {
+        $tmp = $f;
+        $f = $t;
+        $t = $tmp;
+    }
+    if ($t > $today) $t = $today;
+    if ($f > $t) $f = $t;
+    if ($f->diff($t)->days > 365) {
+        $f = $t->sub(new DateInterval('P365D'));
+    }
+    return [$f->format('Y-m-d'), $t->format('Y-m-d')];
+}
+
+/**
  * Số liệu tổng hợp trong khoảng [from, to] (bao gồm 2 đầu, YYYY-MM-DD).
  */
 function adminMetrics($pdo, $from, $to) {
+    [$from, $to] = adminNormalizePeriod($from, $to);
     $params = [$from, $to];
 
     $scalar = function ($sql, array $p = []) use ($pdo) {
@@ -270,11 +313,13 @@ function adminGenerateReport($pdo, $from, $to) {
     global $AI;
 
     $metrics = adminMetrics($pdo, $from, $to);
+    $from = $metrics['period']['from'];
+    $to = $metrics['period']['to'];
 
     $system = [
         'role' => 'system',
         'content' =>
-            "Bạn là chuyên gia phân tích dữ liệu nông nghiệp của AgriScan AI (Việt Nam). "
+            "Bạn là chuyên gia phân tích dữ liệu nông nghiệp của DetectPlanet (Việt Nam). "
             . "Nhiệm vụ: đọc số liệu tổng hợp và viết báo cáo ngắn cho quản trị viên. "
             . "Quy tắc bắt buộc: chỉ dùng số liệu được cung cấp, không bịa thêm con số hay sự kiện; "
             . "nếu số liệu quá ít thì nói rõ là ít dữ liệu; viết tiếng Việt, giọng điềm tĩnh, cụ thể. "
@@ -388,6 +433,7 @@ function adminGenerateReport($pdo, $from, $to) {
  * Lưu báo cáo vào admin_reports. Trả id.
  */
 function adminSaveReport($pdo, $from, $to, array $report, array $metrics, $model, $title = '') {
+    [$from, $to] = adminNormalizePeriod($from, $to);
     $id = 'rpt_' . substr(bin2hex(random_bytes(12)), 0, 20);
     if ($title === '') {
         $title = 'Báo cáo ' . date('d/m/Y', strtotime($from)) . ' – ' . date('d/m/Y', strtotime($to));

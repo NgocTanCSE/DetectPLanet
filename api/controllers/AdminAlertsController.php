@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: quản lý cảnh báo dịch bệnh (crop_disease_alerts).
+ * DetectPlanet — Admin: quản lý cảnh báo dịch bệnh (crop_disease_alerts).
  *
  *   GET    /admin/alerts?q&source&province&crop&active&page&per_page
  *   GET    /admin/alerts/meta            danh mục cây trồng + tỉnh + nguồn
@@ -132,6 +132,20 @@ class AdminAlertsController {
         $severity = adminRequireEnum((string) ($body['severity'] ?? 'warning'), ['healthy', 'warning', 'danger'], 'severity');
         $source = adminRequireEnum((string) ($body['source'] ?? 'manual'), ['manual', 'weather', 'official', 'community'], 'source');
 
+        $province = trim((string) ($body['province'] ?? ''));
+        if ($province !== '' && !isVnProvince($province)) {
+            sendJson(['error' => 'invalid', 'message' => 'Tỉnh/thành không hợp lệ.', 'field' => 'province'], 400);
+        }
+        $seasonMonths = $this->seasonMonthsOrFail($body['season_months'] ?? '');
+        $isActive = false;
+        if (array_key_exists('is_active', $body)) {
+            $ab = parseBoolStrict($body['is_active']);
+            if ($ab === null) {
+                sendJson(['error' => 'invalid', 'message' => 'is_active chỉ nhận true/false (0/1).', 'field' => 'is_active'], 400);
+            }
+            $isActive = $ab;
+        }
+
         $id = 'alert_' . substr(adminNewId(), 0, 12);
         $stmt = $pdo->prepare(
             "INSERT INTO crop_disease_alerts
@@ -146,17 +160,17 @@ class AdminAlertsController {
             mb_substr(trim((string) $body['disease_name']), 0, 128),
             mb_substr(trim((string) $body['disease_label']), 0, 128),
             $severity,
-            mb_substr(trim((string) ($body['season_months'] ?? '')), 0, 64),
+            $seasonMonths,
             (string) ($body['description'] ?? ''),
             (string) ($body['recommendation'] ?? ''),
-            !empty($body['is_active']) ? 1 : 0,
-            $this->dateOrNull($body['start_date'] ?? null),
-            $this->dateOrNull($body['end_date'] ?? null),
-            mb_substr(trim((string) ($body['province'] ?? '')), 0, 64),
+            $isActive ? 1 : 0,
+            $this->dateOrNull($body['start_date'] ?? null, 'start_date'),
+            $this->dateOrNull($body['end_date'] ?? null, 'end_date'),
+            mb_substr($province, 0, 64),
             $source,
             max(0, min(100, (int) ($body['risk_score'] ?? 0))),
-            $this->dateOrNull($body['valid_from'] ?? null),
-            $this->dateOrNull($body['valid_to'] ?? null),
+            $this->dateOrNull($body['valid_from'] ?? null, 'valid_from'),
+            $this->dateOrNull($body['valid_to'] ?? null, 'valid_to'),
             mb_substr(trim((string) ($body['source_url'] ?? '')), 0, 512),
         ]);
 
@@ -179,8 +193,6 @@ class AdminAlertsController {
         $textFields = [
             'disease_name'   => 128,
             'disease_label'  => 128,
-            'season_months'  => 64,
-            'province'       => 64,
             'source_url'     => 512,
         ];
         foreach ($textFields as $field => $max) {
@@ -188,6 +200,18 @@ class AdminAlertsController {
                 $fields[] = "$field = ?";
                 $params[] = mb_substr(trim((string) $body[$field]), 0, $max);
             }
+        }
+        if (array_key_exists('province', $body)) {
+            $province = trim((string) $body['province']);
+            if ($province !== '' && !isVnProvince($province)) {
+                sendJson(['error' => 'invalid', 'message' => 'Tỉnh/thành không hợp lệ.', 'field' => 'province'], 400);
+            }
+            $fields[] = 'province = ?';
+            $params[] = mb_substr($province, 0, 64);
+        }
+        if (array_key_exists('season_months', $body)) {
+            $fields[] = 'season_months = ?';
+            $params[] = $this->seasonMonthsOrFail($body['season_months']);
         }
 
         foreach (['description', 'recommendation'] as $field) {
@@ -214,13 +238,17 @@ class AdminAlertsController {
             $params[] = max(0, min(100, (int) $body['risk_score']));
         }
         if (array_key_exists('is_active', $body)) {
+            $ab = parseBoolStrict($body['is_active']);
+            if ($ab === null) {
+                sendJson(['error' => 'invalid', 'message' => 'is_active chỉ nhận true/false (0/1).', 'field' => 'is_active'], 400);
+            }
             $fields[] = 'is_active = ?';
-            $params[] = !empty($body['is_active']) ? 1 : 0;
+            $params[] = $ab ? 1 : 0;
         }
         foreach (['start_date', 'end_date', 'valid_from', 'valid_to'] as $field) {
             if (array_key_exists($field, $body)) {
                 $fields[] = "$field = ?";
-                $params[] = $this->dateOrNull($body[$field]);
+                $params[] = $this->dateOrNull($body[$field], $field);
             }
         }
 
@@ -238,16 +266,23 @@ class AdminAlertsController {
     }
 
     private function toggle($pdo, $id) {
-        $alert = $this->requireAlert($pdo, $id);
-        $next = (int) $alert['is_active'] === 1 ? 0 : 1;
-
+        // Atomic toggle tránh race đọc-rồi-ghi.
         $stmt = $pdo->prepare(
-            "UPDATE crop_disease_alerts SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            "UPDATE crop_disease_alerts
+                SET is_active = 1 - is_active, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?
+              RETURNING is_active"
         );
-        $stmt->execute([$next, $id]);
+        $stmt->execute([$id]);
+        $newVal = $stmt->fetchColumn();
+        if ($newVal === false) {
+            sendJson(['error' => 'not found', 'message' => 'Không tìm thấy cảnh báo.'], 404);
+        }
+        $next = (int) $newVal;
+        $previous = 1 - $next;
 
         adminAudit($pdo, 'admin.alert.toggle', 'crop_disease_alerts', $id,
-            ['is_active' => (int) $alert['is_active']],
+            ['is_active' => $previous],
             ['is_active' => $next]);
 
         sendJson(['ok' => true, 'isActive' => $next === 1]);
@@ -292,11 +327,44 @@ class AdminAlertsController {
         sendJson(['error' => 'invalid', 'message' => 'Chọn cây trồng hợp lệ (crop_id hoặc crop).', 'field' => 'crop_id'], 400);
     }
 
-    private function dateOrNull($value) {
+    private function dateOrNull($value, $field = 'date') {
+        if ($value === null) return null;
         $value = trim((string) $value);
         if ($value === '') return null;
-        $ts = strtotime($value);
-        return $ts === false ? null : date('Y-m-d', $ts);
+        $dt = DateTime::createFromFormat('!Y-m-d', $value);
+        if (!$dt || $dt->format('Y-m-d') !== $value) {
+            sendJson([
+                'error'   => 'invalid date',
+                'message' => "Ngày không hợp lệ cho $field (định dạng YYYY-MM-DD).",
+                'field'   => $field,
+            ], 400);
+        }
+        return $dt->format('Y-m-d');
+    }
+
+    /** Validate season_months: empty or comma separated months 1..12 (normalised). */
+    private function seasonMonthsOrFail($value) {
+        $raw = trim((string) $value);
+        if ($raw === '') return '';
+        $parts = array_filter(array_map('trim', explode(',', $raw)), function ($v) { return $v !== ''; });
+        $months = [];
+        foreach ($parts as $p) {
+            if (!ctype_digit($p)) {
+                sendJson(['error' => 'invalid', 'message' => 'season_months phải là các tháng 1-12 cách nhau bằng dấu phẩy.', 'field' => 'season_months'], 400);
+            }
+            $m = (int) $p;
+            if ($m < 1 || $m > 12) {
+                sendJson(['error' => 'invalid', 'message' => 'season_months phải là các tháng 1-12.', 'field' => 'season_months'], 400);
+            }
+            $months[$m] = true;
+        }
+        $out = array_keys($months);
+        sort($out, SORT_NUMERIC);
+        $result = implode(',', $out);
+        if (strlen($result) > 64) {
+            sendJson(['error' => 'invalid', 'message' => 'season_months quá dài.', 'field' => 'season_months'], 400);
+        }
+        return $result;
     }
 
     private function mapAlert(array $a) {

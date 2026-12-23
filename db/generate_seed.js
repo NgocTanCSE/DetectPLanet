@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — extended seed DATA generator (PostgreSQL).
+ * DetectPlanet — extended seed DATA generator (PostgreSQL).
  *
  * Generates db/seed_data.sql with:
  *   - 200 rows in the parent `scans` table (~175 done / ~25 processing),
@@ -18,8 +18,8 @@
  * Run:  node db/generate_seed.js
  *
  * The emitted SQL targets PostgreSQL (matches docker-compose.yml).
- * NOTE: crop_id values 1=rice, 2=tomato, 3=fruit are assumed stable because
- * crops are inserted with ON CONFLICT DO NOTHING first (see section 1 below).
+ * Scan rows resolve crop_id/user_id by slug/google_id subquery at SQL load time,
+ * so they do not depend on SERIAL ids.
  */
 const fs = require('fs');
 const path = require('path');
@@ -56,25 +56,25 @@ const CROPS = [
 // `healthy` scans are generated separately (no disease).
 const DISEASES = {
   rice: [
-    { disease: 'Bệnh Đốm Nâu',          pathogen: 'Bipolaris oryzae (Cochliobolus miyabeanus)', severity: 'danger',   rec: 'Phun thuốc bảo vệ thực vật (azoxystrobin + propiconazole) + cắt bỏ lá bệnh, tẩm hàng hóa khử sinh học.', spread: 'Nhanh',        stage: 'Đẻ nhánh rộ',        loss: '15 - 25%' },
-    { disease: 'Bệnh Ném Sinh',         pathogen: 'Magnaporthe oryzae',                          severity: 'danger',   rec: 'Phun đạm bố (tebuconazole) + trồng giống kháng bệnh IR64/B5 hạt, luân hóa bảo đảm 3 năm.', spread: 'Rất nhanh',     stage: 'Sớm cho thu hoạch', loss: '40 - 60%' },
-    { disease: 'Bệnh Cháy Lá',          pathogen: 'Xanthomonas oryzae pv. oryzae',                severity: 'warning',  rec: 'Tẩm thuốc bảo vệ thực vật (streptomycin + kasugamycin) + trồng lúa kiên trữ, tưới cách ly.', spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 20%' },
-    { disease: 'Bệnh Đốm Tím',          pathogen: 'Rhizoctonia solani',                           severity: 'warning',  rec: 'Phun fungicid (carbendazim) + bón thán chất hữu cơ, trồng lúa cách hàng rộng.',             spread: 'Chậm',        stage: 'Đẻ trục',            loss: '5 - 10%' },
-    { disease: 'Sâu Nâu Rùa',           pathogen: 'Nilaparvata lugens',                              severity: 'danger',   rec: 'Phun thuốc insecticidal (buprofezin + imidacloprid) + lăn mặt nước, dùng động vật chân đáy.', spread: 'Nhanh',        stage: 'Đẻ nhánh rộ',        loss: '20 - 30%' },
+    { disease: 'Bệnh Đốm Nâu',          pathogen: 'Bipolaris oryzae (Cochliobolus miyabeanus)', severity: 'danger',   rec: 'Phun thuốc bảo vệ thực vật (azoxystrobin + propiconazole), cắt bỏ lá bệnh, xử lý tàn dư cây bệnh.', spread: 'Nhanh',        stage: 'Đẻ nhánh rộ',        loss: '15 - 25%' },
+    { disease: 'Bệnh Đạo Ôn',           pathogen: 'Magnaporthe oryzae',                          severity: 'danger',   rec: 'Phun thuốc đặc trị (tebuconazole/tricyclazole), dùng giống kháng bệnh, bón cân đối đạm.', spread: 'Rất nhanh',     stage: 'Làm đòng - trổ bông', loss: '40 - 60%' },
+    { disease: 'Bệnh Cháy Lá',          pathogen: 'Xanthomonas oryzae pv. oryzae',                severity: 'warning',  rec: 'Phun thuốc (streptomycin + kasugamycin), dùng giống kháng, tránh tưới ngập tràn.', spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 20%' },
+    { disease: 'Bệnh Khô Vằn',          pathogen: 'Rhizoctonia solani',                           severity: 'warning',  rec: 'Phun fungicide (carbendazim/hexaconazole), bón thêm kali, trồng mật độ hợp lý.',             spread: 'Chậm',        stage: 'Đẻ nhánh',           loss: '5 - 10%' },
+    { disease: 'Rầy Nâu',               pathogen: 'Nilaparvata lugens',                              severity: 'danger',   rec: 'Phun thuốc trừ sâu (buprofezin + imidacloprid), rút nước phơi ruộng, bảo vệ thiên địch.', spread: 'Nhanh',        stage: 'Đẻ nhánh rộ',        loss: '20 - 30%' },
   ],
   tomato: [
-    { disease: 'Bệnh Vàng Lá (Early Blight)', pathogen: 'Alternaria solani',                  severity: 'warning',  rec: 'Phun fungicid (dodine + mancozeb) + cắt tỉa lá mắt, luân câu tích 3 năm.', spread: 'Chậm',        stage: 'Đẻ trục',            loss: '10 - 20%' },
-    { disease: 'Bệnh Hư hỏng',               pathogen: 'Phytophthora infestans',            severity: 'danger',   rec: 'Phun metalaxyl + mancozeb, cắt bỏ lá hư, trồng cà chua trong nhà màng, tưới từ dưới.', spread: 'Rất nhanh',     stage: 'Sớm cho thu hoạch', loss: '25 - 40%' },
-    { disease: 'Bệnh Đốm Thái',              pathogen: 'Xanthomonas perforans',                 severity: 'warning',  rec: 'Tẩm copper oxychloride + khử trùng hạt giống, tránh tưới đổ lên lá.',      spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 15%' },
-    { disease: 'Bệnh Thối Thân',             pathogen: 'Fusarium oxysporum f.sp. lycopersici', severity: 'danger',   rec: 'Trồng giống kháng bệnh (Roma), dùng chất khối nặng, thuốc trừ nấm bền.',      spread: 'Trung bình',    stage: 'Đẻ nhánh rộ',        loss: '20 - 35%' },
-    { disease: 'Bệnh Sương Mai',             pathogen: 'Septoria lycopersici',                 severity: 'warning',  rec: 'Phun streptomycin + mancozeb, cắt lá nhiễm, phun đều 7 ngày.',              spread: 'Chậm',        stage: 'Đẻ trục',            loss: '5 - 12%' },
+    { disease: 'Bệnh Vàng Lá (Early Blight)', pathogen: 'Alternaria solani',                  severity: 'warning',  rec: 'Phun fungicide (dodine + mancozeb), tỉa bỏ lá bệnh, luân canh 3 năm.', spread: 'Chậm',        stage: 'Ra hoa',             loss: '10 - 20%' },
+    { disease: 'Bệnh Mốc Sương',             pathogen: 'Phytophthora infestans',            severity: 'danger',   rec: 'Phun metalaxyl + mancozeb, cắt bỏ lá bệnh, trồng trong nhà màng, tưới nhỏ giọt.', spread: 'Rất nhanh',     stage: 'Ra hoa - đậu quả',   loss: '25 - 40%' },
+    { disease: 'Bệnh Đốm Vi Khuẩn',          pathogen: 'Xanthomonas perforans',                 severity: 'warning',  rec: 'Phun copper oxychloride, khử trùng hạt giống, tránh tưới lên lá.',      spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 15%' },
+    { disease: 'Bệnh Héo Vàng Fusarium',     pathogen: 'Fusarium oxysporum f.sp. lycopersici', severity: 'danger',   rec: 'Trồng giống kháng bệnh, luân canh cây khác họ, dùng thuốc trừ nấm.',      spread: 'Trung bình',    stage: 'Ra hoa - đậu quả',   loss: '20 - 35%' },
+    { disease: 'Bệnh Đốm Lá Septoria',       pathogen: 'Septoria lycopersici',                 severity: 'warning',  rec: 'Phun thuốc (mancozeb/chlorothalonil), cắt bỏ lá nhiễm, phun định kỳ 7 ngày.',              spread: 'Chậm',        stage: 'Ra hoa',             loss: '5 - 12%' },
   ],
   fruit: [
-    { disease: 'Bệnh Đốm Trái Cây',          pathogen: 'Colletotrichum gloeosporioides',       severity: 'warning',  rec: 'Phun thiếp địa (copper hydroxide) + cắt cành bệnh, cân bằng đẫn nhẹ.',          spread: 'Chậm',        stage: 'Đẻ trục',            loss: '8 - 15%' },
-    { disease: 'Bệnh Vàng Lá Xoăn',          pathogen: 'Papaya ringspot virus (PRSV)',          severity: 'danger',   rec: 'Đánh thuốc bảo vệ thực vật (carbaryl) + kiểm soát bọ xoắn bảo vệ cây.',      spread: 'Nhanh',        stage: 'Đẻ nhánh rộ',        loss: '15 - 30%' },
-    { disease: 'Bệnh Thối Thâm',            pathogen: 'Sclerotium rolfsii',                     severity: 'warning',  rec: 'Phun thiên đường (vinaxarhan) + bón phân khoá học, vườn tưới khô ổ.',        spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 18%' },
-    { disease: 'Sâu Rệp Trái Cây',           pathogen: 'Ceratitis capitata',                      severity: 'danger',   rec: 'Gài bẫu màu vàng, dùng thuốc việt chức (GF-120), thu hoạch đúng thời điểm.',    spread: 'Nhanh',        stage: 'Sớm cho thu hoạch', loss: '25 - 45%' },
-    { disease: 'Bệnh Phấn Thâm',           pathogen: 'Oidium neolycopersici',                   severity: 'warning',  rec: 'Phun sulfur + tăng độ thoáng, tránh tưới tới lá, thuốc sinh học.',          spread: 'Chậm',        stage: 'Đẻ trục',            loss: '5 - 10%' },
+    { disease: 'Bệnh Thán Thư',              pathogen: 'Colletotrichum gloeosporioides',       severity: 'warning',  rec: 'Phun thuốc gốc đồng (copper hydroxide), cắt tỉa cành bệnh, bón phân cân đối.',          spread: 'Chậm',        stage: 'Ra hoa - đậu quả',   loss: '8 - 15%' },
+    { disease: 'Bệnh Vàng Lá Xoăn',          pathogen: 'Papaya ringspot virus (PRSV)',          severity: 'danger',   rec: 'Tiêu diệt rệp truyền bệnh (carbaryl), kiểm soát côn trùng chích hút, dùng cây giống sạch bệnh.',      spread: 'Nhanh',        stage: 'Ra hoa - đậu quả',   loss: '15 - 30%' },
+    { disease: 'Bệnh Thối Rễ',               pathogen: 'Sclerotium rolfsii',                     severity: 'warning',  rec: 'Phun thuốc trừ nấm (flutolanil/vinclozolin), bón phân hữu cơ hoai mục, vệ sinh vườn, tưới tiêu hợp lý.',        spread: 'Trung bình',    stage: 'Ra hoa',             loss: '10 - 18%' },
+    { disease: 'Sâu Rệp Trái Cây',           pathogen: 'Ceratitis capitata',                      severity: 'danger',   rec: 'Dùng bẫy ruồi vàng, thuốc diệt côn trùng sinh học (GF-120), thu hoạch đúng thời điểm.',    spread: 'Nhanh',        stage: 'Ra quả',             loss: '25 - 45%' },
+    { disease: 'Bệnh Phấn Thâm',             pathogen: 'Oidium neolycopersici',                   severity: 'warning',  rec: 'Phun lưu huỳnh/bicarbonate, tăng độ thoáng vườn, tránh tưới lên lá, dùng thuốc sinh học.',          spread: 'Chậm',        stage: 'Ra hoa',             loss: '5 - 10%' },
   ],
 };
 
@@ -85,38 +85,38 @@ const HEALTHY = {
   spread: 'Không', stage: 'Chưa biểu hiện', loss: '< 5%',
 };
 
-// Articles: label ∈ {Mới, Cảnh báo, Kinh nghiệp}, action ∈ {read, watch, learn}
+// Articles: label ∈ {Mới, Cảnh báo, Kinh nghiệm}, action ∈ {read, watch, learn}
 const ARTICLE_TITLES = [
-  'Cập nhật: Bệnh Đốm Nâu mùa hè nóng', 'Cách truyền thống trồng lúa dòng kháng hạn',
-  'Mẹo: Phòng tránh Bệnh Hư hỏng cà chua bằng nhà kính nhỏ', 'AI dự báo sớm sâu rệp trái cây',
-  'Kỹ thuật tẩm thuốc sinh học cho vườn nhà', 'Bản tin sâu bệnh tuần 38: Cảnh báo Đốm Tím lúa',
-  'Hướng dẫn chụp ảnh lá chẩn đoán chính xác 98%', 'So sánh 5 dòng cà chua kháng bệnh tại VN',
-  'Chiến lược luân hóa 3 năm tăng năng suất lúa', 'Phòng tránh Bệnh Ném Sinh bằng phủ xanh',
-  'Cẩm nang chăm sóc cây trái cây vàng 2025', 'Tại sao cần dùng bón thận cho cây trẻ',
-  'Bệnh viêm đốm cà chua: Nguyên nhân & xử trí tức thì', 'Dự báo thời tiết và sâu bệnh tuần tới',
-  'Kỹ thuật tẩm máp túi thông minh cho vườn nhỏ', 'Bệnh vàng lá trên dâu: phòng tránh ngay',
-  'Hướng dẫn dùng AgriScan AI trên smartphone', 'Top 5 loại thuốc bảo vệ thực vật sinh học',
-  'Cách nhận biết sớm Bệnh Cháy Lá lúa', 'Chiến lược đánh bật sâu rệp bằng bẫy màu',
+  'Cập nhật: Bệnh Đốm Nâu mùa hè nóng', 'Giống lúa kháng hạn cho vùng thiếu nước',
+  'Mẹo: Phòng tránh Bệnh Mốc Sương cà chua bằng nhà kính nhỏ', 'AI dự báo sớm sâu rệp trái cây',
+  'Kỹ thuật phun thuốc sinh học cho vườn nhà', 'Bản tin sâu bệnh tuần 38: Cảnh báo Khô Vằn lúa',
+  'Hướng dẫn chụp ảnh lá chẩn đoán chính xác 98%', 'So sánh 5 giống cà chua kháng bệnh tại Việt Nam',
+  'Chiến lược luân canh 3 năm tăng năng suất lúa', 'Phòng tránh Bệnh Đạo Ôn bằng quản lý dinh dưỡng',
+  'Cẩm nang chăm sóc cây ăn trái quanh năm', 'Tại sao cần bón phân cân đối cho cây trồng trẻ',
+  'Bệnh đốm lá cà chua: Nguyên nhân & xử trí kịp thời', 'Dự báo thời tiết và sâu bệnh tuần tới',
+  'Kỹ thuật làm bẫy ruồi vàng thông minh cho vườn nhỏ', 'Bệnh vàng lá xoăn trên đu đủ: phòng tránh ngay',
+  'Hướng dẫn dùng DetectPlanet trên smartphone', 'Top 5 loại thuốc bảo vệ thực vật sinh học',
+  'Cách nhận biết sớm Bệnh Cháy Lá lúa', 'Chiến lược phòng trừ sâu rệp bằng bẫy màu',
 ];
 
 // Guides — one per notable disease (we pick 8).
 const GUIDE_DATA = [
   { id: 'g-002', icon: 'eco',    title: 'Bệnh Đốm Nâu (Bipolaris oryzae)',            subtitle: 'Nguyên nhân & cách phòng tránh cho lúa nước' },
-  { id: 'g-003', icon: 'biotech', title: 'Bệnh Ném Sinh (Magnaporthe oryzae)',        subtitle: 'Nguyên nhãn & cách điều trị bệnh' },
-  { id: 'g-004', icon: 'nature',  title: 'Bệnh Hư hỏng (Phytophthora infestans)',     subtitle: 'Biện pháp phòng tránh bệnh trên cà chua' },
-  { id: 'g-005', icon: 'science', title: 'Bệnh Vàng Lá & Phấn Thâm trái cây',          subtitle: 'Hướng dẫn chăm sóc & thuốc trừ sâu' },
-  { id: 'g-006', icon: 'shield',  title: 'Sâu Rệp Trái Cây (Ceratitis capitata)',       subtitle: 'Cách dùng bẫy & thuốc việt chức hiệu quả' },
-  { id: 'g-007', icon: 'agronheart', title: 'Bệnh Đốm Thái & Thối Thân cây họ Solanum', subtitle: 'Phòng tránh & điều trị cho cà chua trái cây' },
-  { id: 'g-008', icon: 'check_circle', title: 'Bệnh Cháy Lá & Đốm Tím lúa',             subtitle: 'Từ biên bản nhiệt độ & độ ẩm' },
-  { id: 'g-009', icon: 'auto_awesome', title: 'Bệnh Sâu Nâu Rùa trên lúa',              subtitle: 'Quản lý môi trường nước & động vật chân đáy' },
+  { id: 'g-003', icon: 'biotech', title: 'Bệnh Đạo Ôn (Magnaporthe oryzae)',        subtitle: 'Nguyên nhân & cách điều trị bệnh' },
+  { id: 'g-004', icon: 'nature',  title: 'Bệnh Mốc Sương (Phytophthora infestans)',     subtitle: 'Biện pháp phòng tránh bệnh trên cà chua' },
+  { id: 'g-005', icon: 'science', title: 'Bệnh Vàng Lá & Phấn Thâm trái cây',          subtitle: 'Hướng dẫn chăm sóc & phòng trừ bệnh' },
+  { id: 'g-006', icon: 'shield',  title: 'Sâu Rệp Trái Cây (Ceratitis capitata)',       subtitle: 'Cách dùng bẫy & thuốc sinh học hiệu quả' },
+  { id: 'g-007', icon: 'agronheart', title: 'Bệnh Đốm Vi Khuẩn & Héo Vàng cây họ Solanum', subtitle: 'Phòng tránh & điều trị cho cà chua' },
+  { id: 'g-008', icon: 'check_circle', title: 'Bệnh Cháy Lá & Khô Vằn lúa',             subtitle: 'Từ điều kiện nhiệt độ & độ ẩm' },
+  { id: 'g-009', icon: 'auto_awesome', title: 'Rầy Nâu trên lúa',              subtitle: 'Quản lý môi trường nước & bảo vệ thiên địch' },
 ];
 
 // Guide section templates (reused per guide, slightly customized).
 function sectionsFor(title) {
   return [
-    { icon: 'check_circle', title: 'Nguyên nhãn',            body: `Nguyên nhân gây bệnh trên ${title} liên quan tới nhiệt độ cao (>32°C), độ ẩm > 85% trong thời gian mưa thoáng qua, cùng với ánh sáng mặt trời mạnh và đất thiếu khoá học.`, badge: 'Cận thể', badgeBg: '#F0FDF4', badgeText: '#16a34a', bg: '#F0FDF4' },
-    { icon: 'warning',        title: 'Triệu chứng',          body: `Lá bị đốm, vàng lá hoặc thâm thâm tại vị trí tiếp xúc, lan tỏa nhanh ra sâu thân và nhánh, đặc biệt khi thời tiết ẩm ướt và nhiệt đới.`, badge: 'Cần theo dõi', badgeBg: '#FFFBEB', badgeText: '#b45200', bg: '#FFFBEB' },
-    { icon: 'agronheart',     title: 'Phòng tránh & Điều trị', body: `Bón phân đủ khoá học, cắt tỉa lá bệnh, phun thuốc bảo vệ thực vật theo nhãn, và luân hóa bảo đảm 3 năm để cắt giảm nguồn bệnh.`, badge: 'Gợi ý', badgeBg: '#ECFDF5', badgeText: '#047857', bg: '' },
+    { icon: 'check_circle', title: 'Nguyên nhân',            body: `Nguyên nhân gây bệnh trên ${title} liên quan tới nhiệt độ cao (>32°C), độ ẩm > 85% trong thời gian mưa kéo dài, cùng ánh nắng mạnh và đất thiếu dinh dưỡng.`, badge: 'Cơ bản', badgeBg: '#F0FDF4', badgeText: '#16a34a', bg: '#F0FDF4' },
+    { icon: 'warning',        title: 'Triệu chứng',          body: `Lá bị đốm, vàng lá hoặc thâm đen tại vị trí tiếp xúc, lan nhanh ra thân và nhánh, đặc biệt khi thời tiết ẩm ướt.`, badge: 'Cần theo dõi', badgeBg: '#FFFBEB', badgeText: '#b45200', bg: '#FFFBEB' },
+    { icon: 'agronheart',     title: 'Phòng tránh & Điều trị', body: `Bón phân cân đối, cắt tỉa lá bệnh, phun thuốc bảo vệ thực vật theo nhãn, luân canh 3 năm để cắt giảm nguồn bệnh.`, badge: 'Gợi ý', badgeBg: '#ECFDF5', badgeText: '#047857', bg: '' },
   ];
 }
 
@@ -194,7 +194,7 @@ for (let i = 0; i < NUM_SCANS; i++) {
   const isSaved = scanStatus === 'done' && rng() < 0.18 ? 1 : 0;
 
   scans.push({
-    id, cropId: crop.id, crop: crop.slug, cropLabel: crop.name, disease, pathogen, severity,
+    id, cropId: "(SELECT id FROM crops WHERE slug = " + sqlStr(crop.slug) + ")", crop: crop.slug, cropLabel: crop.label, disease, pathogen, severity,
     image: '', // không dùng link ảnh ảo; frontend sẽ lấy từ API sau khi upload thực tế
     confidence, recommendation: rec, status_spread: spread, status_stage: stage, status_loss: loss,
     scan_status: scanStatus, is_saved: isSaved,
@@ -203,7 +203,8 @@ for (let i = 0; i < NUM_SCANS; i++) {
     // carry crop tint onto the scan so child pipeline steps can reuse it.
     iconBg: crop.iconBg, iconColor: crop.iconColor,
     // Associate seed scans with the seed user (resolved at SQL load time via subquery).
-    userId: "(SELECT id FROM users WHERE google_id = 'seed-dev-001' LIMIT 1)",
+    // Fallback to email handles the case where google_id already exists / email conflicts.
+    userId: "(COALESCE((SELECT id FROM users WHERE google_id = 'seed-dev-001' LIMIT 1), (SELECT id FROM users WHERE email = 'dev@agriscan.ai' LIMIT 1)))",
   });
 }
 
@@ -269,6 +270,8 @@ for (let i = 0; i < 20; i++) {
     image: '', // không dùng link ảnh ảo; frontend sẽ lấy từ API sau khi upload thực tế
     label: tpl.label, label_color: tpl.color, time: timeStr,
     title: randItem(ARTICLE_TITLES), action: randItem(articleActions), tag_bg: tpl.bg,
+    // published_at là mốc tuyệt đối (backfill cho tương lai); API chưa sort theo cột này.
+    publishedAtSQL: "NOW() - INTERVAL '" + (i < 6 ? age : age * 60) + " minutes'",
   });
 }
 
@@ -311,14 +314,14 @@ function emitInsert(table, cols, rows, conflict, opts) {
 }
 
 push('-- ===========================================================================');
-push('-- AgriScan AI — extended optional seed data (PostgreSQL 16)');
+push('-- DetectPlanet — extended optional seed data (PostgreSQL 16)');
 push('--');
 push('-- ~200 rows in the parent `scans` table + child rows (scan_pipeline_steps,');
 push('-- scan_detections), plus richer reference data (articles, guides, sections).');
 push('--');
 push('-- Generated by db/generate_seed.js (deterministic — same output every run).');
 push('-- Idempotent: every INSERT uses ON CONFLICT ... DO NOTHING so this file can');
-push('-- be re-run safely on top of the base schema seed (A841 etc. are preserved).');
+push('-- be re-run safely on top of an existing schema (schema.sql contains no seed).');
 push('--');
 push('-- Run order matters for FK integrity:');
 push('--   crops -> articles -> guides -> guide_sections -> scans ->');
@@ -326,18 +329,25 @@ push('--   scan_pipeline_steps -> scan_detections');
 push('-- ===========================================================================');
 push('');
 
-// 1. crops (idempotent, keeps ids 1/2/3 stable)
+// 1. crops (idempotent; scan rows resolve crop_id by slug subquery, not SERIAL id)
 push('-- 0. Seed user — so authenticated demo users see seeded scans');
 push("INSERT INTO users (google_id, email, name, avatar) VALUES");
 push("  ('seed-dev-001', 'dev@agriscan.ai', 'Nông dân mẫu', '')");
-push("ON CONFLICT (google_id) DO NOTHING;");
+push("ON CONFLICT DO NOTHING;");
 push('');
 push('');
-push('-- 1. Crops (reference data — ids 1=rice, 2=tomato, 3=fruit are assumed below)');
+push('-- 1. Crops (reference data — matches api/services/schema.php::agriscanCrops())');
 push('INSERT INTO crops (slug, name, label, icon) VALUES');
-push("  ('rice', 'Lúa nước', 'Lúa', 'eco'),");
-push("  ('tomato', 'Cà chua', 'Cà chua', 'nature'),");
-push("  ('fruit', 'Trái cây', 'Trái cây', 'apple')");
+push("  ('rice',      'Lúa nước',  'Lúa',        'eco'),");
+push("  ('tomato',    'Cà chua',   'Cà chua',    'nature'),");
+push("  ('fruit',     'Trái cây',  'Trái cây',   'apple'),");
+push("  ('maize',     'Ngô',       'Ngô',        'eco'),");
+push("  ('potato',    'Khoai tây', 'Khoai tây',  'eco'),");
+push("  ('coffee',    'Cà phê',    'Cà phê',     'eco'),");
+push("  ('pepper',    'Hồ tiêu',   'Hồ tiêu',    'eco'),");
+push("  ('soybean',   'Đậu nành',  'Đậu nành',   'nature'),");
+push("  ('vegetable', 'Rau cải',   'Rau cải',    'nature'),");
+push("  ('other',     'Cây khác',  'Cây khác',   'eco')");
 push('ON CONFLICT (slug) DO NOTHING;');
 push('');
 
@@ -345,8 +355,8 @@ push('');
 push('-- 2. Articles (home "tips & alerts" cards)');
 emitInsert(
   'articles',
-  ['id', 'image', 'label', 'label_color', 'time', 'title', 'action', 'tag_bg'],
-  articles.map((a) => [sqlStr(a.id), sqlStr(a.image), sqlStr(a.label), sqlStr(a.label_color), sqlStr(a.time), sqlStr(a.title), sqlStr(a.action), sqlStr(a.tag_bg)].join(', ')),
+  ['id', 'image', 'label', 'label_color', 'time', 'title', 'action', 'tag_bg', 'published_at'],
+  articles.map((a) => [sqlStr(a.id), sqlStr(a.image), sqlStr(a.label), sqlStr(a.label_color), sqlStr(a.time), sqlStr(a.title), sqlStr(a.action), sqlStr(a.tag_bg), a.publishedAtSQL].join(', ')),
   '(id)'
 );
 

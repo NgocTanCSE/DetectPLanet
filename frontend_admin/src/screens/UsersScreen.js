@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi, useDebounced } from '../hooks/useApi';
+import { useApi, useDebounced, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
 import Icon from '../icons';
 import { colors, font, radius } from '../theme';
@@ -18,14 +18,14 @@ import {
   Divider,
   ErrorBox,
   Input,
+  InlineLoading,
   KeyValue,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   Row,
-  Screen,
   SearchBar,
-  Section,
   StatCard,
   Tabs,
 } from '../components/UI';
@@ -51,7 +51,6 @@ export default function UsersScreen() {
   const debouncedQ = useDebounced(q, 450);
   const [status, setStatus] = useState('all');
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [detailId, setDetailId] = useState(null);
 
   useEffect(() => {
@@ -66,80 +65,61 @@ export default function UsersScreen() {
     include_deleted: status === 'deleted' ? 1 : undefined,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
+  const { refreshing, onRefresh } = useRefresh(reload);
   const items = data?.items || [];
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(({ item }) => <UserRow item={item} onOpen={setDetailId} />, []);
+
+  const header = (
+    <View style={{ gap: 12 }}>
       <SearchBar
         value={q}
         onChangeText={setQ}
         placeholder="Tìm theo tên hoặc email…"
       />
       <Tabs tabs={STATUS_TABS} value={status} onChange={setStatus} />
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={4} label="Đang tải người dùng…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      {!!data && (
-        <Card>
-          {items.length === 0 ? (
-            <View style={styles.empty}>
-              <Icon name="users" size={22} color={colors.muted} />
-              <Text style={styles.emptyTitle}>Không có người dùng phù hợp</Text>
-              <Text style={styles.emptyText}>Thử đổi từ khoá hoặc bộ lọc trạng thái.</Text>
-            </View>
-          ) : (
-            items.map((item, index) => (
-              <View key={item.id}>
-                <Pressable
-                  onPress={() => setDetailId(item.id)}
-                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
-                >
-                  <Avatar name={item.name} email={item.email} size={40} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Row gap={6}>
-                      <Text style={styles.name} numberOfLines={1}>
-                        {item.name || 'Chưa đặt tên'}
-                      </Text>
-                      <Badge
-                        label={statusLabel(item.status)}
-                        tone={
-                          item.status === 'active'
-                            ? 'green'
-                            : item.status === 'suspended'
-                            ? 'amber'
-                            : 'slate'
-                        }
-                      />
-                    </Row>
-                    <Text style={styles.email} numberOfLines={1}>
-                      {item.email}
-                    </Text>
-                    <Text style={styles.meta} numberOfLines={1}>
-                      {fmtNumber(item.scanCount)} lượt quét
-                      {item.lastScanAt ? ` · ${timeAgo(item.lastScanAt)}` : ' · chưa quét'}
-                    </Text>
-                  </View>
-                  <Icon name="chevron_right" size={16} color={colors.muted} />
-                </Pressable>
-                {index < items.length - 1 && <Divider />}
-              </View>
-            ))
-          )}
-          <Pagination
-            page={data.page}
-            perPage={data.per_page}
-            total={data.total}
-            onPage={(next) => setPage(next)}
-          />
-        </Card>
-      )}
+  const empty =
+    loading && !data ? (
+      <Loading rows={4} label="Đang tải người dùng…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <View style={styles.empty}>
+          <Icon name="users" size={22} color={colors.muted} />
+          <Text style={styles.emptyTitle}>Không có người dùng phù hợp</Text>
+          <Text style={styles.emptyText}>Thử đổi từ khoá hoặc bộ lọc trạng thái.</Text>
+        </View>
+      </Card>
+    ) : null;
+
+  const footer = data ? (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      <Pagination
+        page={data.page}
+        perPage={data.per_page}
+        total={data.total}
+        onPage={(next) => setPage(next)}
+      />
+    </Card>
+  ) : null;
+
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
 
       {!!detailId && (
         <UserDetailModal
@@ -148,9 +128,49 @@ export default function UsersScreen() {
           onChanged={() => reload(true)}
         />
       )}
-    </Screen>
+    </>
   );
 }
+
+const UserRow = memo(function UserRow({ item, onOpen }) {
+  return (
+    <Card>
+      <Pressable
+        onPress={() => onOpen(item.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`Xem người dùng ${item.name || item.email}`}
+        style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+      >
+        <Avatar name={item.name} email={item.email} size={40} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={6}>
+            <Text style={styles.name} numberOfLines={1}>
+              {item.name || 'Chưa đặt tên'}
+            </Text>
+            <Badge
+              label={statusLabel(item.status)}
+              tone={
+                item.status === 'active'
+                  ? 'green'
+                  : item.status === 'suspended'
+                  ? 'amber'
+                  : 'slate'
+              }
+            />
+          </Row>
+          <Text style={styles.email} numberOfLines={1}>
+            {item.email}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            {fmtNumber(item.scanCount)} lượt quét
+            {item.lastScanAt ? ` · ${timeAgo(item.lastScanAt)}` : ' · chưa quét'}
+          </Text>
+        </View>
+        <Icon name="chevron_right" size={16} color={colors.muted} />
+      </Pressable>
+    </Card>
+  );
+});
 
 function UserDetailModal({ userId, onClose, onChanged }) {
   const toast = useToast();
@@ -172,8 +192,10 @@ function UserDetailModal({ userId, onClose, onChanged }) {
       toast.success(message);
       await reload(true);
       onChanged?.();
+      return true;
     } catch (err) {
       toast.error(err.message || 'Thao tác thất bại.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -184,8 +206,11 @@ function UserDetailModal({ userId, onClose, onChanged }) {
       toast.error('Tên không được để trống.');
       return;
     }
-    await run(() => api.patch(`/admin/users/${userId}`, { name: name.trim() }), 'Đã cập nhật tên.');
-    setEditOpen(false);
+    const ok = await run(
+      () => api.patch(`/admin/users/${userId}`, { name: name.trim() }),
+      'Đã cập nhật tên.',
+    );
+    if (ok) setEditOpen(false);
   };
 
   const confirmDelete = () => {
@@ -216,7 +241,7 @@ function UserDetailModal({ userId, onClose, onChanged }) {
       <ModalSheet
         visible
         title={user ? user.name || user.email : 'Người dùng'}
-        subtitle={`ID #${userId}${user?.email ? ` · ${user.email}` : ''}`}
+        subtitle={`Mã #${userId}${user?.email ? ` · ${user.email}` : ''}`}
         onClose={onClose}
         maxHeight="92%"
         footer={<Button title="Đóng" variant="secondary" onPress={onClose} />}
@@ -249,7 +274,7 @@ function UserDetailModal({ userId, onClose, onChanged }) {
 
             {user.status === 'suspended' && !!user.suspendedReason && (
               <View style={styles.warnBox}>
-                <Icon name="warning" size={15} color="#92400e" />
+                <Icon name="warning" size={15} color={colors.warningText} />
                 <Text style={styles.warnText}>Lý do khoá: {user.suspendedReason}</Text>
               </View>
             )}
@@ -269,7 +294,7 @@ function UserDetailModal({ userId, onClose, onChanged }) {
                 { label: 'Cập nhật', value: fmtDateTime(user.updatedAt) },
                 { label: 'Khoá lúc', value: fmtDateTime(user.suspendedAt) },
                 { label: 'Xoá lúc', value: fmtDateTime(user.deletedAt) },
-                { label: 'Google ID', value: user.googleId || 'Chưa liên kết', mono: true },
+                { label: 'Mã Google', value: user.googleId || 'Chưa liên kết', mono: true },
               ]}
             />
 
@@ -380,7 +405,7 @@ function UserDetailModal({ userId, onClose, onChanged }) {
           </>
         }
       >
-        <Input label="Tên hiển thị" value={name} onChangeText={setName} autoCapitalize="words" />
+        <Input label="Tên hiển thị" value={name} onChangeText={setName} autoCapitalize="words" maxLength={255} />
       </ModalSheet>
 
       <ModalSheet
@@ -397,12 +422,14 @@ function UserDetailModal({ userId, onClose, onChanged }) {
               icon="ban"
               loading={busy}
               onPress={async () => {
-                await run(
+                const ok = await run(
                   () => api.post(`/admin/users/${userId}/suspend`, { reason: reason.trim() }),
                   'Đã khoá tài khoản.',
                 );
-                setSuspendOpen(false);
-                setReason('');
+                if (ok) {
+                  setSuspendOpen(false);
+                  setReason('');
+                }
               }}
             />
           </>
@@ -457,5 +484,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: 10,
   },
-  warnText: { flex: 1, fontFamily: font.regular, fontSize: 11, color: '#92400e' },
+  warnText: { flex: 1, fontFamily: font.regular, fontSize: 11, color: colors.warningText },
 });

@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Job: báo cáo tuần bằng AI (GĐ5/admin).
+ * DetectPlanet — Job: báo cáo tuần bằng AI (GĐ5/admin).
  *
  * Mỗi thứ Hai (scheduler gọi `php jobs/run.php loop` 30 phút/lần):
  *  - tổng hợp số liệu 7 ngày gần nhất,

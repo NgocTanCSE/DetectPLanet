@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: tổng quan, hệ thống, audit log.
+ * DetectPlanet — Admin: tổng quan, hệ thống, audit log.
  *
  *   GET /admin/overview?range=7|30|90   — KPI + chuỗi theo ngày + phân bố + top list
  *   GET /admin/system                   — health, job runs, cấu hình AI, dung lượng dữ liệu
@@ -13,6 +13,7 @@
  */
 
 require_once __DIR__ . '/../middleware/admin.php';
+require_once __DIR__ . '/../services/jobs.php';
 
 class AdminOverviewController {
     public function handle($method, $target) {
@@ -335,18 +336,47 @@ class AdminOverviewController {
     private function system($pdo) {
         global $AI;
 
-        $jobs = [];
+        $rowsByName = [];
         foreach ($pdo->query(
             "SELECT name, last_run_at, last_status, last_message, last_duration_ms
                FROM job_runs ORDER BY name"
         )->fetchAll() as $r) {
-            $jobs[] = [
+            $rowsByName[$r['name']] = $r;
+        }
+
+        // Liệt kê đủ job đã đăng ký trong jobRegistry(), kể cả job chưa từng chạy.
+        // FE SystemScreen map status không xác định/never → "Chưa chạy".
+        $mapRow = function (array $r) {
+            return [
                 'name'       => $r['name'],
                 'lastRunAt'  => $r['last_run_at'],
                 'status'     => $r['last_status'],
                 'message'    => $r['last_message'],
                 'durationMs' => (int) $r['last_duration_ms'],
             ];
+        };
+
+        $jobs = [];
+        $seen = [];
+        $registry = function_exists('jobRegistry') ? jobRegistry() : [];
+        foreach (array_keys($registry) as $name) {
+            $seen[$name] = true;
+            if (isset($rowsByName[$name])) {
+                $jobs[] = $mapRow($rowsByName[$name]);
+            } else {
+                $jobs[] = [
+                    'name'       => $name,
+                    'lastRunAt'  => null,
+                    'status'     => 'never',
+                    'message'    => '',
+                    'durationMs' => 0,
+                ];
+            }
+        }
+        foreach ($rowsByName as $name => $r) {
+            if (empty($seen[$name])) {
+                $jobs[] = $mapRow($r);
+            }
         }
 
         $counts = [];

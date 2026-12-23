@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Badge / Pill component
+ * DetectPlanet — Badge / Pill component
  *
  * Nhãn trạng thái nhỏ, màu theo mức độ (healthy/warning/danger) hoặc tùy chỉnh.
  */
@@ -28,8 +28,10 @@ export const Badge = ({
   };
 
   const resolved = severityMap[severity] || {};
-  const backgroundColor = bgColor || color || resolved.bg || colors['surface-container-low'];
-  const resolvedTextColor = textColor || resolved.text || colors.muted;
+  // `color` is the text colour, `bgColor` is the background. For backwards
+  // compatibility an explicit `color` with no `bgColor` still tints the text.
+  const backgroundColor = bgColor || resolved.bg || colors['surface-container-low'];
+  const resolvedTextColor = textColor || color || resolved.text || colors.muted;
 
   return (
     <View
@@ -54,7 +56,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   text: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
     fontFamily: 'Inter-SemiBold',
     textTransform: 'uppercase',

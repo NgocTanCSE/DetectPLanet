@@ -4,22 +4,40 @@
  */
 
 /**
- * AgriScan AI — Cloudflare Worker (replaces FastAPI AI service)
+ * DetectPlanet — Cloudflare Worker (replaces FastAPI AI service)
  *
  * Provides three endpoints:
  *   POST /predict — Diagnose plant leaf disease from image (vision model)
  *   POST /chat    — AI chat for disease Q&A / agronomic advice (text model)
  *   GET  /health  — Health check for Docker compose dependency checks
  *
- * Security: when the AI_SHARED_SECRET secret is set on this worker
- * (`wrangler secret put AI_SHARED_SECRET`), every /predict and /chat request
- * must include `Authorization: Bearer <secret>`. The PHP API sends this via
- * its AI_BEARER env var. /health stays open for uptime probes.
+ * Security:
+ *  - Fail-closed: nếu AI_SHARED_SECRET chưa đặt, /predict và /chat bị 401.
+ *    Chỉ dev mới mở được bằng cách đặt rõ ràng ALLOW_INSECURE_AUTH="true".
+ *  - imageUri bị tắt mặc định; chỉ nhận host trong IMAGE_URI_ALLOWLIST
+ *    (https, không redirect, content-type image/*, tối đa 10MB).
+ *  - Client không được gửi role "system"; server luôn prepend system prompt.
+ *  - Giới hạn số message, độ dài content, kích thước ảnh và số vùng/topk.
  *
  * @see https://developers.cloudflare.com/workers-ai/
  */
 
-const PREDICT_PROMPT = `Bạn là chuyên gia bác học thực vật. Phân tích hình ảnh lá cây bên dưới.
+import {
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_BASE64_CHARS,
+  MAX_JSON_RESPONSE_CHARS,
+  DEFAULT_VISION_MODEL,
+  DEFAULT_CHAT_MODEL,
+  truncateText,
+  clampNumber,
+  isAuthorized,
+  parseLLMJson,
+  normalizePrediction,
+  buildChatMessages,
+  fetchImageAsDataUrl,
+} from './helpers.js';
+
+const PREDICT_PROMPT = `Bạn là chuyên gia bệnh học thực vật. Phân tích hình ảnh lá cây bên dưới.
 
 Trước tiên nhận diện loài cây (crop), sau đó chẩn đoán bệnh và đưa ra lời khuyên điều trị.
 
@@ -47,81 +65,7 @@ Về "regions": xác định vị trí ƯỚC TÍNH các vùng bất thường t
 
 Hỗ trợ nhận diện mọi loài cây: lúa, cà chua, đậu, khoai tây, bắp, ngô, cây công nghiệp, chè, cà phê, chuối, xoài, dưa chuột, dâu, dưa hấu, và các cây trồng khác.
 
-Nếu lá khỏe mạnh (healthy): confidence = 100, severity = "healthy", disease = "None", regions = [], recommendation = "Cây khỏe, không cần điều trị.".json`;
-
-const CHAT_SYSTEM_PROMPT = `Bạn là trợ lý AI chuyên về nông nghiệp, điều trị bệnh thực vật. Trả lời ngắn gọn, thực tế, bằng tiếng Việt. Luôn ưu tiên giải pháp hữu cơ và an toàn cho môi trường.`;
-
-/**
- * Fetch an image from a URL and convert to base64.
- */
-async function fetchImageAsBase64(url) {
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to fetch image: ${resp.status}`);
-  const arrayBuffer = await resp.arrayBuffer();
-  // Workers-native base64 encoding (no Buffer needed)
-  const bytes = new Uint8Array(arrayBuffer);
-  let binary = '';
-  const chunk = 0x8000; // process in chunks to avoid stack overflow
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.slice(i, i + chunk));
-  }
-  const base64 = btoa(binary);
-  const mimeType = resp.headers.get('content-type') || 'image/jpeg';
-  return `data:${mimeType};base64,${base64}`;
-}
-
-/**
- * Parse JSON from LLM response (handles code fences + stray prose around JSON).
- */
-function parseLLMJson(text) {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  let jsonStr = text.trim();
-  const fenceMatch = jsonStr.match(/```[a-zA-Z]*\s*([\s\S]*?)\s*```/);
-  if (fenceMatch) {
-    jsonStr = fenceMatch[1].trim();
-  }
-  if (!jsonStr.startsWith('{')) {
-    // Model added prose around the JSON — extract the outermost {...} block.
-    const firstBrace = jsonStr.indexOf('{');
-    const lastBrace = jsonStr.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      jsonStr = jsonStr.slice(firstBrace, lastBrace + 1);
-    }
-  }
-  try {
-    return JSON.parse(jsonStr);
-  } catch (e) {
-    return null;
-  }
-}
-
-/** Clamp confidence to a 0-100 number (handles models returning 0-1 fractions). */
-function normalizeConfidence(value) {
-  const n = Number(value);
-  if (!isFinite(n) || n < 0) return 0;
-  const pct = n <= 1 ? n * 100 : n;
-  return Math.round(Math.min(100, pct) * 10) / 10;
-}
-
-/** Force severity into the allowed enum; derive a safe default when invalid. */
-function normalizeSeverity(value, confidence) {
-  const sev = String(value || '').toLowerCase();
-  if (sev === 'healthy' || sev === 'warning' || sev === 'danger') return sev;
-  return confidence >= 70 ? 'warning' : 'danger';
-}
-
-/**
- * Optional shared-secret auth: when AI_SHARED_SECRET is set on the worker,
- * every /predict and /chat request must carry `Authorization: Bearer <secret>`.
- * Without the secret configured the worker stays open (local dev) — production
- * MUST set it via `wrangler secret put AI_SHARED_SECRET`.
- */
-function isAuthorized(request, env) {
-  if (!env.AI_SHARED_SECRET) return true;
-  const header = request.headers.get('Authorization') || '';
-  return header === `Bearer ${env.AI_SHARED_SECRET}`;
-}
-
+Nếu lá khỏe mạnh (healthy): confidence = 100, severity = "healthy", disease = "None", regions = [], recommendation = "Cây khỏe, không cần điều trị."`;
 
 export default {
   async fetch(request, env) {
@@ -141,8 +85,8 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    const visionModel = env.VISION_MODEL || '@cf/meta/llama-3.2-11b-vision-instruct';
-    const chatModel = env.CHAT_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8';
+    const visionModel = env.VISION_MODEL || DEFAULT_VISION_MODEL;
+    const chatModel = env.CHAT_MODEL || DEFAULT_CHAT_MODEL;
 
     // ── Health check (open — used by Docker healthchecks / uptime probes) ──
     if (path === 'health' || path === 'api/health') {
@@ -158,24 +102,33 @@ export default {
         );
       }
 
-      const body = await request.json().catch(() => ({}));
+      const parsedBody = await request.json().catch(() => null);
+      const body = parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)
+        ? parsedBody
+        : {};
 
-      // Accept either base64 image data or image URL
+      // Accept either base64 image data or allowlisted image URL
       let imageData = body.image || body.base64 || '';
       const imageUri = body.imageUri || '';
+      if (typeof imageData !== 'string' || typeof imageUri !== 'string') {
+        return Response.json({ error: 'Invalid image payload' }, { status: 400, headers: corsHeaders });
+      }
 
       // Workers AI vision model expects a data URL (data:image/jpeg;base64,...).
       if (imageData && !imageData.startsWith('data:image/')) {
         imageData = `data:image/jpeg;base64,${imageData}`;
       }
+      if (imageData.length > MAX_IMAGE_BASE64_CHARS) {
+        return Response.json({ error: 'Image too large', maxBytes: MAX_IMAGE_BYTES }, { status: 413, headers: corsHeaders });
+      }
 
       if (!imageData && imageUri) {
         try {
-          imageData = await fetchImageAsBase64(imageUri);
+          imageData = await fetchImageAsDataUrl(imageUri, env);
         } catch (e) {
           return Response.json(
-            { error: 'Could not load image', detail: e.message },
-            { status: 502, headers: corsHeaders }
+            { error: 'Could not load image', message: truncateText(e.message, 160) },
+            { status: 400, headers: corsHeaders }
           );
         }
       }
@@ -187,83 +140,50 @@ export default {
         );
       }
 
+      // Prompt override (chỉ PHP có secret gửi, vd kèm cropHint) — luôn cap độ dài
+      // và clamp max_tokens/temperature để giới hạn chi phí.
+      const prompt = typeof body.prompt === 'string' && body.prompt.trim()
+        ? body.prompt.trim().slice(0, 8000)
+        : PREDICT_PROMPT;
+      const predictMaxTokens = Math.round(clampNumber(body.max_tokens, 2048, 256, 2048));
+      const predictTemperature = clampNumber(body.temperature, 0.3, 0, 1);
+
       // Call Workers AI vision model
       let aiResponse;
       try {
         aiResponse = await env.AI.run(visionModel, {
-          prompt: PREDICT_PROMPT,
+          prompt,
           image: imageData,
-          max_tokens: 2048,
-          temperature: 0.3,
+          max_tokens: predictMaxTokens,
+          temperature: predictTemperature,
         });
       } catch (e) {
-        return Response.json(
-          { error: 'AI inference failed', detail: e.message },
-          { status: 502, headers: corsHeaders }
-        );
+        console.error('[predict] AI inference failed:', e && e.message);
+        return Response.json({ error: 'AI inference failed' }, { status: 502, headers: corsHeaders });
       }
 
       const llmOutput = aiResponse?.response || '';
 
       // Vision model may return a parsed object or a text string — handle both.
       let result;
-      if (typeof llmOutput === 'object' && llmOutput !== null && llmOutput.crop !== undefined) {
+      if (typeof llmOutput === 'object' && llmOutput !== null && !Array.isArray(llmOutput)
+          && (llmOutput.crop !== undefined || llmOutput.disease !== undefined)) {
         result = llmOutput;
       } else {
         result = parseLLMJson(llmOutput);
       }
 
-      if (!result) {
+      if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        const rawSnippet = typeof llmOutput === 'string'
+          ? llmOutput.slice(0, MAX_JSON_RESPONSE_CHARS)
+          : JSON.stringify(llmOutput).slice(0, MAX_JSON_RESPONSE_CHARS);
         return Response.json(
-          { error: 'Could not parse AI response', raw_output: llmOutput },
+          { error: 'Could not parse AI response', raw_output: rawSnippet },
           { status: 503, headers: corsHeaders }
         );
       }
 
-      // Normalize + validate every field (models are non-deterministic)
-      const confidence = normalizeConfidence(result.confidence);
-      const severity = normalizeSeverity(result.severity, confidence);
-
-      // Regions → validated detection boxes ONLY when the model returned them
-      const regions = Array.isArray(result.regions) ? result.regions : [];
-      const detections = regions
-        .filter((r) => r && typeof r === 'object')
-        .slice(0, 8) // cap bounding boxes to avoid abuse
-        .map((r, i) => {
-          const regConf = normalizeConfidence(r.confidence);
-          return {
-            id: 'd' + (i + 1),
-            top: String(r.top || '50%'),
-            left: String(r.left || '50%'),
-            confidence: regConf + '%',
-            severity: normalizeSeverity(r.severity, regConf),
-          };
-        });
-
-      // topk — normalized scores 0-100
-      const topk = (Array.isArray(result.topk) ? result.topk : [])
-        .slice(0, 5)
-        .map((t) => ({
-          label: t?.label || '',
-          display_label: t?.display_label || t?.label || '',
-          score: normalizeConfidence(t?.score),
-        }));
-
-      // Build response matching the PHP /analyze contract
-      const diagnosis = {
-        crop: result.crop || 'plant',
-        crop_label: result.crop_label || result.crop || 'Cây trồng',
-        disease: result.disease || result.disease_label || 'Unknown',
-        disease_label: result.disease_label || result.disease || 'Chưa xác định',
-        pathogen: result.pathogen || '',
-        severity,
-        confidence,
-        recommendation: result.recommendation || 'Vui lòng tham khảo chuyên gia bán địa phương.',
-        detections,
-        topk,
-      };
-
-      return Response.json(diagnosis, { headers: corsHeaders });
+      return Response.json(normalizePrediction(result), { headers: corsHeaders });
     }
 
     // ── POST /chat — AI chat for disease Q&A ──────────────────────────
@@ -275,34 +195,42 @@ export default {
         );
       }
 
-      const body = await request.json().catch(() => ({}));
-      const messages = body.messages || [];
-
-      if (!Array.isArray(messages) || !messages.length) {
+      const parsedBody = await request.json().catch(() => null);
+      const body = parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)
+        ? parsedBody
+        : {};
+      const rawMessages = body.messages;
+      if (!Array.isArray(rawMessages) || !rawMessages.length) {
         return Response.json(
           { error: 'No messages provided. Expected: { messages: [{role, content}] }' },
           { status: 400, headers: corsHeaders }
         );
       }
 
-      // Prepend system prompt if not present
-      if (messages[0]?.role !== 'system') {
-        messages.unshift({ role: 'system', content: CHAT_SYSTEM_PROMPT });
+      // Server LUÔN tự prepend system prompt; bỏ mọi role system từ client.
+      const messages = buildChatMessages(rawMessages);
+      if (!messages.length) {
+        return Response.json(
+          { error: 'No valid user/assistant messages provided.' },
+          { status: 400, headers: corsHeaders }
+        );
       }
+
+      const chatMaxTokens = Math.round(clampNumber(body.max_tokens, 1024, 128, 1024));
+      const chatTemperature = clampNumber(body.temperature, 0.7, 0, 1);
+      const chatTopP = clampNumber(body.top_p, 0.9, 0, 1);
 
       let aiResponse;
       try {
         aiResponse = await env.AI.run(chatModel, {
           messages,
-          max_tokens: 1024,
-          temperature: 0.7,
-          top_p: 0.9,
+          max_tokens: chatMaxTokens,
+          temperature: chatTemperature,
+          top_p: chatTopP,
         });
       } catch (e) {
-        return Response.json(
-          { error: 'AI chat inference failed', detail: e.message },
-          { status: 502, headers: corsHeaders }
-        );
+        console.error('[chat] AI inference failed:', e && e.message);
+        return Response.json({ error: 'AI chat inference failed' }, { status: 502, headers: corsHeaders });
       }
 
       const responseRaw = aiResponse?.response || '';
@@ -316,7 +244,6 @@ export default {
     }
 
     // ── 404 ───────────────────────────────────────────────────────────
-    return Response.json({ error: 'Not found' }, { status: 404, headers: corsHeaders });
+    return Response.json({ error: 'Not found' }, { headers: corsHeaders });
   },
 };
-

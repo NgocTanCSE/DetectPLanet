@@ -2,11 +2,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- =============================================================================
--- AgriScan AI — PostgreSQL Production Schema (UTF-8)
+-- DetectPlanet — PostgreSQL Production Schema (UTF-8)
 --
--- Tables are defined in foreign-key dependency order. All tables include
--- created_at/updated_at timestamps and appropriate indexes for production
--- query patterns (user-scoped scans, recent-first ordering, status filtering).
+-- Tables are defined in foreign-key dependency order, with indexes for
+-- production query patterns (user-scoped scans, recent-first ordering, status
+-- filtering). The file is idempotent and safe to run on both fresh databases
+-- and existing databases: columns added after the original schema are declared
+-- in CREATE TABLE *and* added via ALTER TABLE ... ADD COLUMN IF NOT EXISTS
+-- before any index/constraint that references them. Manual upgrade path for
+-- live databases: db/migrations/001_consolidate_schema.sql.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -22,7 +26,8 @@ CREATE TABLE IF NOT EXISTS crops (
   updated_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_crops_slug ON crops (slug);
+-- slug is already indexed by its UNIQUE constraint; keep no duplicate index.
+DROP INDEX IF EXISTS idx_crops_slug;
 
 -- -----------------------------------------------------------------------------
 -- 2. Users (Google-authenticated accounts)
@@ -33,12 +38,37 @@ CREATE TABLE IF NOT EXISTS users (
   email      VARCHAR(255) NOT NULL UNIQUE,
   name       VARCHAR(255) NOT NULL,
   avatar     VARCHAR(512) NOT NULL DEFAULT '',
+  status     VARCHAR(16)  NOT NULL DEFAULT 'active',
+  suspended_at TIMESTAMP  NULL,
+  suspended_reason TEXT   NOT NULL DEFAULT '',
+  deleted_at TIMESTAMP    NULL,
   created_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_users_status CHECK (status IN ('active','suspended','deleted'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_google_id ON users (google_id);
-CREATE INDEX IF NOT EXISTS idx_users_email     ON users (email);
+-- Upgrade older databases where these columns did not exist yet.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'active';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'users'::regclass AND conname = 'chk_users_status'
+  ) THEN
+    ALTER TABLE users ADD CONSTRAINT chk_users_status
+      CHECK (status IN ('active','suspended','deleted'));
+  END IF;
+END $$;
+
+-- google_id/email UNIQUE constraints already create their indexes.
+DROP INDEX IF EXISTS idx_users_google_id;
+DROP INDEX IF EXISTS idx_users_email;
+CREATE INDEX IF NOT EXISTS idx_users_status  ON users (status);
+CREATE INDEX IF NOT EXISTS idx_users_deleted ON users (deleted_at);
 
 -- -----------------------------------------------------------------------------
 -- 3. Sessions (7-day expiry server-side tokens)
@@ -50,7 +80,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions (user_id);
+-- (user_id) is a prefix of (user_id, expires_at); keep only the composite + expiry.
+DROP INDEX IF EXISTS idx_sessions_user;
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_expires ON sessions (user_id, expires_at);
 
@@ -82,6 +113,12 @@ CREATE TABLE IF NOT EXISTS scans (
   deleted_at     TIMESTAMP      NULL  -- soft delete support
 );
 
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
+
+CREATE INDEX IF NOT EXISTS idx_scans_user_deleted_created
+  ON scans (user_id, deleted_at, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scans_deleted_created
+  ON scans (deleted_at, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scans_crop      ON scans (crop);
 CREATE INDEX IF NOT EXISTS idx_scans_status    ON scans (scan_status);
 CREATE INDEX IF NOT EXISTS idx_scans_created   ON scans (created_at DESC);
@@ -109,7 +146,7 @@ CREATE TABLE IF NOT EXISTS scan_pipeline_steps (
   PRIMARY KEY (scan_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_pipeline_scan ON scan_pipeline_steps (scan_id);
+DROP INDEX IF EXISTS idx_pipeline_scan;
 CREATE INDEX IF NOT EXISTS idx_pipeline_sort ON scan_pipeline_steps (scan_id, sort_order);
 
 -- -----------------------------------------------------------------------------
@@ -129,7 +166,7 @@ CREATE TABLE IF NOT EXISTS scan_detections (
   PRIMARY KEY (scan_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_detection_scan ON scan_detections (scan_id);
+DROP INDEX IF EXISTS idx_detection_scan;
 CREATE INDEX IF NOT EXISTS idx_detection_sort ON scan_detections (scan_id, sort_order);
 
 -- -----------------------------------------------------------------------------
@@ -145,9 +182,23 @@ CREATE TABLE IF NOT EXISTS articles (
   action      VARCHAR(32)   NOT NULL DEFAULT '',
   tag_bg      VARCHAR(32)   NOT NULL DEFAULT '',
   url         VARCHAR(255)  NOT NULL DEFAULT '',
+  published_at TIMESTAMP    NULL,           -- absolute publish time; API still sorts by `time` (phase sau)
   created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Backfill published_at for existing rows from the relative Vietnamese `time`
+-- string (best-effort); falls back to created_at. API ordering is NOT changed yet.
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS published_at TIMESTAMP NULL;
+UPDATE articles
+   SET published_at = CASE
+         WHEN time ~ '^[0-9]+ phút' THEN created_at - make_interval(mins  => substring(time from '^([0-9]+)')::int)
+         WHEN time ~ '^[0-9]+ giờ'  THEN created_at - make_interval(hours => substring(time from '^([0-9]+)')::int)
+         WHEN time ~ '^[0-9]+ ngày' THEN created_at - make_interval(days  => substring(time from '^([0-9]+)')::int)
+         ELSE created_at
+       END
+ WHERE published_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_articles_published ON articles (published_at DESC);
 
 -- -----------------------------------------------------------------------------
 -- 8. Guides — /guides endpoint & ResultReport.accordion
@@ -157,9 +208,28 @@ CREATE TABLE IF NOT EXISTS guides (
   icon     VARCHAR(64)  NOT NULL DEFAULT 'help',
   title    VARCHAR(128) NOT NULL,
   subtitle VARCHAR(255) NOT NULL DEFAULT '',
+  sort_order   SMALLINT NOT NULL DEFAULT 0,
+  is_published SMALLINT NOT NULL DEFAULT 1,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_guides_is_published CHECK (is_published IN (0,1))
 );
+
+ALTER TABLE guides ADD COLUMN IF NOT EXISTS sort_order   SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE guides ADD COLUMN IF NOT EXISTS is_published SMALLINT NOT NULL DEFAULT 1;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'guides'::regclass AND conname = 'chk_guides_is_published'
+  ) THEN
+    ALTER TABLE guides ADD CONSTRAINT chk_guides_is_published
+      CHECK (is_published IN (0,1));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_guides_published_sort ON guides (is_published, sort_order);
 
 -- -----------------------------------------------------------------------------
 -- 9. Guide sections — AccordionItem.sections
@@ -176,11 +246,36 @@ CREATE TABLE IF NOT EXISTS guide_sections (
   bg         VARCHAR(32)   NOT NULL DEFAULT '',
   sort_order SMALLINT      NOT NULL DEFAULT 0,
   created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_guide_sections_guide_sort UNIQUE (guide_id, sort_order)
 );
 
-CREATE INDEX IF NOT EXISTS idx_section_guide   ON guide_sections (guide_id);
-CREATE INDEX IF NOT EXISTS idx_section_guide_sort ON guide_sections (guide_id, sort_order);
+-- Old databases may have duplicate sort_order values; renumber deterministically
+-- (1..N per guide) before creating the unique index.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+     WHERE schemaname = current_schema()
+       AND tablename = 'guide_sections'
+       AND indexname IN ('uq_guide_sections_guide_sort', 'guide_sections_guide_id_sort_order_key')
+  ) THEN
+    WITH ranked AS (
+      SELECT id, row_number() OVER (PARTITION BY guide_id ORDER BY sort_order, id) AS rn
+        FROM guide_sections
+    )
+    UPDATE guide_sections gs
+       SET sort_order = r.rn
+      FROM ranked r
+     WHERE r.id = gs.id AND gs.sort_order <> r.rn;
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_guide_sections_guide_sort
+      ON guide_sections (guide_id, sort_order);
+  END IF;
+END $$;
+
+-- Unique index (guide_id, sort_order) covers these two old indexes.
+DROP INDEX IF EXISTS idx_section_guide;
+DROP INDEX IF EXISTS idx_section_guide_sort;
 
 -- -----------------------------------------------------------------------------
 -- 10. Audit log — trace important actions (save/unsave/analyze/delete/login/logout)
@@ -197,9 +292,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_user     ON audit_log (user_id);
-CREATE INDEX IF NOT EXISTS idx_audit_target   ON audit_log (target_table, target_id);
+DROP INDEX IF EXISTS idx_audit_target;
+DROP INDEX IF EXISTS idx_audit_action;
 CREATE INDEX IF NOT EXISTS idx_audit_created  ON audit_log (created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_audit_action   ON audit_log (action);
+CREATE INDEX IF NOT EXISTS idx_audit_action_created
+  ON audit_log (action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_target_created
+  ON audit_log (target_table, created_at DESC);
 
 -- =============================================================================
 -- 11. User Roles — vai trò hệ thống (admin, farmer, agronomist, expert)
@@ -213,7 +312,8 @@ CREATE TABLE IF NOT EXISTS user_roles (
   deleted_at  TIMESTAMP     NULL               -- soft delete
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_roles_name   ON user_roles (name);
+-- name is already covered by its UNIQUE constraint.
+DROP INDEX IF EXISTS idx_user_roles_name;
 CREATE INDEX IF NOT EXISTS idx_user_roles_deleted ON user_roles (deleted_at) WHERE deleted_at IS NOT NULL;
 
 -- =============================================================================
@@ -245,7 +345,7 @@ CREATE TABLE IF NOT EXISTS user_role_assignments (
   PRIMARY KEY (user_id, role_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_role_assignments (user_id);
+DROP INDEX IF EXISTS idx_user_roles_user;
 CREATE INDEX IF NOT EXISTS idx_user_roles_role ON user_role_assignments (role_id);
 
 -- =============================================================================
@@ -311,13 +411,22 @@ CREATE TABLE IF NOT EXISTS notifications (
   type        VARCHAR(32) NOT NULL DEFAULT 'info' CHECK (type IN ('info','warning','success','error','alert')),
   is_read     SMALLINT    NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),
   data        JSONB,                              -- dữ liệu kèm theo (scan_id, deep_link, …)
+  broadcast_id VARCHAR(32) NULL,
   created_at  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
   read_at     TIMESTAMP   NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS broadcast_id VARCHAR(32) NULL;
+
+-- (user_id) is a prefix of (user_id, is_read); keep the composite index.
+DROP INDEX IF EXISTS idx_notifications_user;
 CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications (user_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+  ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_broadcast ON notifications (broadcast_id);
+-- Dùng bởi job aggregate-reports: NOT EXISTS (... WHERE n.data->>'alertId' = ?)
+CREATE INDEX IF NOT EXISTS idx_notifications_alert_id ON notifications ((data->>'alertId'));
 
 -- =============================================================================
 -- 18. Guide Categories — phân loại hướng dẫn bệnh (theo loại cây, nhóm bệnh)
@@ -333,7 +442,8 @@ CREATE TABLE IF NOT EXISTS guide_categories (
   deleted_at  TIMESTAMP    NULL               -- soft delete
 );
 
-CREATE INDEX IF NOT EXISTS idx_guide_categories_slug ON guide_categories (slug);
+-- slug is already covered by its UNIQUE constraint.
+DROP INDEX IF EXISTS idx_guide_categories_slug;
 CREATE INDEX IF NOT EXISTS idx_guide_categories_deleted ON guide_categories (deleted_at) WHERE deleted_at IS NOT NULL;
 
 -- =============================================================================
@@ -345,7 +455,7 @@ CREATE TABLE IF NOT EXISTS guide_category_map (
   PRIMARY KEY (guide_id, category_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_guide_category_guide ON guide_category_map (guide_id);
+DROP INDEX IF EXISTS idx_guide_category_guide;
 CREATE INDEX IF NOT EXISTS idx_guide_category_cat   ON guide_category_map (category_id);
 
 -- =============================================================================
@@ -380,7 +490,7 @@ CREATE TABLE IF NOT EXISTS user_crop_preferences (
   PRIMARY KEY (user_id, crop_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_crop_prefs_user ON user_crop_preferences (user_id);
+DROP INDEX IF EXISTS idx_user_crop_prefs_user;
 CREATE INDEX IF NOT EXISTS idx_user_crop_prefs_crop ON user_crop_preferences (crop_id);
 
 -- =============================================================================
@@ -406,11 +516,44 @@ CREATE TABLE IF NOT EXISTS crop_disease_alerts (
   external_id   VARCHAR(160) NOT NULL DEFAULT '',-- khoá chống trùng cho job
   source_url    VARCHAR(512) NOT NULL DEFAULT '',-- link nguồn (tin chính thức)
   created_at    TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at    TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at    TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_crop_alerts_source CHECK (source IN ('manual','official','weather','community')),
+  CONSTRAINT chk_crop_alerts_risk_score CHECK (risk_score BETWEEN 0 AND 100)
 );
 
+-- Column upgrades for databases created before GĐ1/GĐ2. Must run BEFORE the
+-- indexes below, otherwise CREATE INDEX fails on a missing column.
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS province    VARCHAR(64)  NOT NULL DEFAULT '';
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS source      VARCHAR(16)  NOT NULL DEFAULT 'manual';
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS risk_score  SMALLINT     NOT NULL DEFAULT 0;
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS valid_from  DATE         NULL;
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS valid_to    DATE         NULL;
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS external_id VARCHAR(160) NOT NULL DEFAULT '';
+ALTER TABLE crop_disease_alerts ADD COLUMN IF NOT EXISTS source_url  VARCHAR(512) NOT NULL DEFAULT '';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'crop_disease_alerts'::regclass AND conname = 'chk_crop_alerts_source'
+  ) THEN
+    ALTER TABLE crop_disease_alerts ADD CONSTRAINT chk_crop_alerts_source
+      CHECK (source IN ('manual','official','weather','community'));
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'crop_disease_alerts'::regclass AND conname = 'chk_crop_alerts_risk_score'
+  ) THEN
+    ALTER TABLE crop_disease_alerts ADD CONSTRAINT chk_crop_alerts_risk_score
+      CHECK (risk_score BETWEEN 0 AND 100);
+  END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_crop_alerts_crop ON crop_disease_alerts (crop_id);
-CREATE INDEX IF NOT EXISTS idx_crop_alerts_active ON crop_disease_alerts (is_active);
+-- (is_active) is a prefix of this composite index, which matches AlertController.
+DROP INDEX IF EXISTS idx_crop_alerts_active;
+CREATE INDEX IF NOT EXISTS idx_crop_alerts_dispatch
+  ON crop_disease_alerts (is_active, crop_id, province, valid_to);
 CREATE INDEX IF NOT EXISTS idx_crop_alerts_season ON crop_disease_alerts (season_months);
 CREATE INDEX IF NOT EXISTS idx_crop_alerts_province ON crop_disease_alerts (province);
 CREATE INDEX IF NOT EXISTS idx_crop_alerts_valid_to ON crop_disease_alerts (valid_to);
@@ -429,6 +572,8 @@ CREATE TABLE IF NOT EXISTS weather_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_weather_province_time
   ON weather_snapshots (province, fetched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_weather_fetched_at
+  ON weather_snapshots (fetched_at);
 
 -- =============================================================================
 -- 20b-2. Official ingest — tin chính thức chờ duyệt (GĐ3)
@@ -448,9 +593,53 @@ CREATE TABLE IF NOT EXISTS official_ingest (
   alert_id      VARCHAR(32)   NULL,
   created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at   TIMESTAMP     NULL,
-  UNIQUE (source_url, disease_label, province)
+  UNIQUE (source_url, disease_label, province),
+  CONSTRAINT chk_official_ingest_severity CHECK (severity IN ('healthy','warning','danger')),
+  CONSTRAINT chk_official_ingest_status CHECK (status IN ('pending','approved','rejected'))
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_status ON official_ingest (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ingest_created ON official_ingest (created_at DESC);
+
+-- Upgrade older official_ingest tables (constraints/FK).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'official_ingest'::regclass AND conname = 'chk_official_ingest_severity'
+  ) THEN
+    ALTER TABLE official_ingest ADD CONSTRAINT chk_official_ingest_severity
+      CHECK (severity IN ('healthy','warning','danger'));
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'official_ingest'::regclass AND conname = 'chk_official_ingest_status'
+  ) THEN
+    ALTER TABLE official_ingest ADD CONSTRAINT chk_official_ingest_status
+      CHECK (status IN ('pending','approved','rejected'));
+  END IF;
+END $$;
+
+UPDATE official_ingest oi
+   SET alert_id = NULL
+ WHERE oi.alert_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM crop_disease_alerts a WHERE a.id = oi.alert_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'official_ingest'::regclass AND conname = 'fk_official_ingest_alert'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_class rt ON rt.oid = c.confrelid
+     WHERE c.conrelid = 'official_ingest'::regclass
+       AND c.contype = 'f'
+       AND rt.relname = 'crop_disease_alerts'
+  ) THEN
+    ALTER TABLE official_ingest ADD CONSTRAINT fk_official_ingest_alert
+      FOREIGN KEY (alert_id) REFERENCES crop_disease_alerts(id) ON DELETE SET NULL;
+  END IF;
+END $$;
 
 -- =============================================================================
 -- 20b-3. Báo cáo cộng đồng (GĐ4)
@@ -468,12 +657,26 @@ CREATE TABLE IF NOT EXISTS disease_reports (
   lat           DECIMAL(9,6) NULL,
   lon           DECIMAL(9,6) NULL,
   status        VARCHAR(16)  NOT NULL DEFAULT 'pending',
-  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_disease_reports_status CHECK (status IN ('pending','verified','rejected'))
 );
 CREATE INDEX IF NOT EXISTS idx_reports_cluster
   ON disease_reports (province, crop_slug, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_user
   ON disease_reports (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_status_created
+  ON disease_reports (status, created_at DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'disease_reports'::regclass AND conname = 'chk_disease_reports_status'
+  ) THEN
+    ALTER TABLE disease_reports ADD CONSTRAINT chk_disease_reports_status
+      CHECK (status IN ('pending','verified','rejected'));
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS disease_report_votes (
   report_id  VARCHAR(32) NOT NULL REFERENCES disease_reports(id) ON DELETE CASCADE,
@@ -490,8 +693,27 @@ CREATE TABLE IF NOT EXISTS job_runs (
   last_run_at      TIMESTAMP   NULL,
   last_status      VARCHAR(16) NOT NULL DEFAULT '',
   last_message     TEXT        NOT NULL DEFAULT '',
-  last_duration_ms INTEGER     NOT NULL DEFAULT 0
+  last_duration_ms INTEGER     NOT NULL DEFAULT 0,
+  CONSTRAINT chk_job_runs_last_status
+    CHECK (last_status IN ('','ok','error','skipped','running','degraded','locked'))
 );
+
+DO $$
+DECLARE def text;
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO def
+    FROM pg_constraint c
+   WHERE c.conrelid = 'job_runs'::regclass
+     AND c.conname = 'chk_job_runs_last_status';
+  IF def IS NULL THEN
+    ALTER TABLE job_runs ADD CONSTRAINT chk_job_runs_last_status
+      CHECK (last_status IN ('','ok','error','skipped','running','degraded','locked'));
+  ELSIF def NOT LIKE '%running%' OR def NOT LIKE '%degraded%' OR def NOT LIKE '%locked%' THEN
+    ALTER TABLE job_runs DROP CONSTRAINT chk_job_runs_last_status;
+    ALTER TABLE job_runs ADD CONSTRAINT chk_job_runs_last_status
+      CHECK (last_status IN ('','ok','error','skipped','running','degraded','locked'));
+  END IF;
+END $$;
 
 -- =============================================================================
 -- End of extended production schema (user management + document management + safety alerts)
@@ -515,18 +737,9 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages (user_id, cre
 
 -- =============================================================================
 -- 21. Admin app — khóa người dùng, báo cáo AI, thông báo hàng loạt
+-- (users.status/suspended/deleted_at and guides.sort_order/is_published are
+--  added earlier, before their indexes.)
 -- =============================================================================
-ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'active';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP NULL;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
-
-CREATE INDEX IF NOT EXISTS idx_users_status  ON users (status);
-CREATE INDEX IF NOT EXISTS idx_users_deleted ON users (deleted_at);
-
-ALTER TABLE guides ADD COLUMN IF NOT EXISTS sort_order   SMALLINT NOT NULL DEFAULT 0;
-ALTER TABLE guides ADD COLUMN IF NOT EXISTS is_published SMALLINT NOT NULL DEFAULT 1;
-
 CREATE TABLE IF NOT EXISTS admin_reports (
   id           VARCHAR(32) PRIMARY KEY,
   title        VARCHAR(255) NOT NULL,
@@ -550,8 +763,67 @@ CREATE TABLE IF NOT EXISTS notification_broadcasts (
   target       VARCHAR(16) NOT NULL DEFAULT 'all',
   target_value VARCHAR(128) NOT NULL DEFAULT '',
   recipients   INTEGER     NOT NULL DEFAULT 0,
-  created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at   TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_notification_broadcasts_type CHECK (type IN ('info','warning','success','error','alert'))
 );
 
-ALTER TABLE notifications ADD COLUMN IF NOT EXISTS broadcast_id VARCHAR(32) NULL;
-CREATE INDEX IF NOT EXISTS idx_notifications_broadcast ON notifications (broadcast_id);
+UPDATE notifications n
+   SET broadcast_id = NULL
+ WHERE n.broadcast_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM notification_broadcasts b WHERE b.id = n.broadcast_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'notification_broadcasts'::regclass AND conname = 'chk_notification_broadcasts_type'
+  ) THEN
+    ALTER TABLE notification_broadcasts ADD CONSTRAINT chk_notification_broadcasts_type
+      CHECK (type IN ('info','warning','success','error','alert'));
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'notifications'::regclass AND conname = 'fk_notifications_broadcast'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_class rt ON rt.oid = c.confrelid
+     WHERE c.conrelid = 'notifications'::regclass
+       AND c.contype = 'f'
+       AND rt.relname = 'notification_broadcasts'
+  ) THEN
+    ALTER TABLE notifications ADD CONSTRAINT fk_notifications_broadcast
+      FOREIGN KEY (broadcast_id) REFERENCES notification_broadcasts(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+
+-- =============================================================================
+-- 22. Schema migrations/version — runtime guard cho api/services/schema.php
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version    INTEGER PRIMARY KEY,
+  name       VARCHAR(128) NOT NULL DEFAULT '',
+  applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Tương thích DB cũ đã có bảng schema_migrations theo dạng khác (ví dụ
+-- id TEXT PRIMARY KEY + applied_at, không có version/name): bổ sung cột và
+-- ghi version kèm id deterministic để không đụng các dòng migration khác.
+DO $$
+BEGIN
+  ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS version INTEGER;
+  ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS name VARCHAR(128) NOT NULL DEFAULT '';
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema()
+       AND table_name = 'schema_migrations'
+       AND column_name = 'id'
+  ) THEN
+    INSERT INTO schema_migrations (id, version, name)
+    VALUES ('agriscan_schema_v3', 3, '002_job_statuses_and_indexes')
+    ON CONFLICT DO NOTHING;
+  ELSE
+    INSERT INTO schema_migrations (version, name)
+    VALUES (3, '002_job_statuses_and_indexes')
+    ON CONFLICT (version) DO NOTHING;
+  END IF;
+END $$;

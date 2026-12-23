@@ -4,7 +4,7 @@
  */
 
 /**
- * CameraScreen — AgriScan AI Camera / Image Picker (Text-Only Redesign)
+ * CameraScreen — DetectPlanet Camera / Image Picker (Text-Only Redesign)
  *
  * In the React Native CLI workflow this screen uses `react-native-image-picker`
  * for both capture and library selection (system camera app + photo picker):
@@ -22,7 +22,7 @@
  * runs on the captured image before the "Phân tích ngay" button appears,
  * showing a text-only quality indicator.
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -38,6 +38,7 @@ import Icon from '../icons';
 import { emptyCapture } from '../utils/dto';
 import { CROP_OPTIONS, cropLabel } from '../utils/crops';
 import { Button, Card, ScreenHeader } from '../components';
+import { FadeInView } from '../components/motion';
 import { BOTTOM_NAV_HEIGHT } from '../components/layout/BottomNav';
 
 const CAMERA_QUALITY = 0.8;
@@ -45,27 +46,32 @@ const CAMERA_QUALITY = 0.8;
 // ── Image Quality Check ──────────────────────────────────────────────
 /**
  * Lightweight blur-detection heuristic.
- * On web we attempt a variance-of-Laplacian via an off-screen canvas.
- * On native (or when anything fails), we fall back to a base64-size heuristic:
- * a real leaf photo is at least ~10 KB of base64; anything smaller is suspect.
+ * On web we attempt a variance-of-Laplacian via an off-screen canvas (async
+ * decode with window.Image). On native (or when anything fails), we fall back
+ * to a base64-size heuristic: a real leaf photo is at least ~10 KB of base64.
  *
- * Returns: { score: number(0-100), isGood: boolean, message: string }
+ * Returns a Promise<{ score: number(0-100), isGood: boolean, message: string }>
  */
-function checkImageQuality(base64) {
+async function checkImageQuality(base64) {
   if (!base64) return { score: 0, isGood: false, message: 'Chưa có ảnh' };
 
   // Heuristic: base64 size correlates with resolution / detail.
-  const len = base64.replace(/^data:image\/[^;]+;base64,/, '').length;
+  const clean = base64.replace(/^data:image\/[^;]+;base64,/, '');
+  const len = clean.length;
   if (len < 5000) {
     return { score: 30, isGood: false, message: 'Ảnh quá nhỏ, vui lòng chụp lại' };
   }
 
   // On web, try a proper variance-of-Laplacian for a sharper signal.
-  if (typeof document !== 'undefined' && typeof HTMLCanvasElement !== 'undefined') {
+  const WebImage = typeof window !== 'undefined' && window.Image ? window.Image : null;
+  if (WebImage && typeof document !== 'undefined' && typeof HTMLCanvasElement !== 'undefined') {
     try {
-      const img = new Image();
-      img.src = `data:image/jpeg;base64,${base64}`;
-      // Synchronous decode (works in jsdom if already in cache / data URI).
+      const img = new WebImage();
+      await new Promise((resolve, reject) => {
+        img.onload = () => resolve(true);
+        img.onerror = () => reject(new Error('image-load-failed'));
+        img.src = /^data:/.test(base64) ? base64 : `data:image/jpeg;base64,${clean}`;
+      });
       const canvas = document.createElement('canvas');
       const MAX = 80; // downscale to keep it cheap
       canvas.width = MAX;
@@ -116,11 +122,11 @@ function checkImageQuality(base64) {
     }
   }
 
-  // Fallback heuristic
+  // Native fallback: only size is known, don't claim sharpness we didn't measure.
   if (len > 30000) {
-    return { score: 75, isGood: true, message: 'Chất lượng ảnh tốt' };
+    return { score: 75, isGood: true, message: 'Ảnh đã sẵn sàng để phân tích' };
   }
-  return { score: 45, isGood: true, message: 'Chất lượng ảnh tốt' };
+  return { score: 55, isGood: true, message: 'Ảnh hơi nhỏ, nên chụp gần hơn nếu có thể' };
 }
 
 // ── CameraScreen ────────────────────────────────────────────────────
@@ -133,6 +139,24 @@ const TIPS = [
 const CameraScreen = ({ navigation }) => {
   const [captured, setCaptured] = useState(emptyCapture());
   const [quality, setQuality] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
+  const mountedRef = useRef(true);
+  const qualitySeqRef = useRef(0);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
+  const runQualityCheck = (base64) => {
+    const seq = ++qualitySeqRef.current;
+    setQuality(null);
+    checkImageQuality(base64)
+      .then((q) => {
+        if (mountedRef.current && seq === qualitySeqRef.current) setQuality(q);
+      })
+      .catch(() => {
+        if (mountedRef.current && seq === qualitySeqRef.current) setQuality(null);
+      });
+  };
   // The vision model available on the current plan misidentifies the plant
   // often, so the user confirms the crop before /analyze is called.
   const [cropSlug, setCropSlug] = useState('');
@@ -141,6 +165,8 @@ const CameraScreen = ({ navigation }) => {
 
   // ── Image capture: opens the system camera app ──────────────────────
   const captureFromSystemCamera = async () => {
+    if (picking) return;
+    setPicking(true);
     try {
       const result = await launchCamera({
         mediaType: 'photo',
@@ -175,18 +201,23 @@ const CameraScreen = ({ navigation }) => {
           time: 'Vừa chụp xong',
         };
         setCaptured(newCapture);
-        setQuality(checkImageQuality(newCapture.base64));
+        setPreviewError(false);
+        runQualityCheck(newCapture.base64);
       }
     } catch (err) {
       Alert.alert(
         'Không thể mở máy ảnh',
         'Vui lòng thử lại hoặc chọn ảnh từ thư viện.',
       );
+    } finally {
+      setPicking(false);
     }
   };
 
   // ── Image library: opens the system photo picker ────────────────────
   const openImageLibrary = async () => {
+    if (picking) return;
+    setPicking(true);
     try {
       const result = await launchImageLibrary({
         mediaType: 'photo',
@@ -211,10 +242,13 @@ const CameraScreen = ({ navigation }) => {
           time: 'Vừa chọn xong',
         };
         setCaptured(newCapture);
-        setQuality(checkImageQuality(newCapture.base64));
+        setPreviewError(false);
+        runQualityCheck(newCapture.base64);
       }
     } catch (err) {
       Alert.alert('Không thể mở Thư viện ảnh', 'Vui lòng thử lại.');
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -231,17 +265,21 @@ const CameraScreen = ({ navigation }) => {
   // "Chụp lại" chỉ xoá ảnh hiện tại để người dùng tự chọn máy ảnh / thư viện
   // (trước đây nó mở lại camera ngay, gây bất ngờ và không thể đổi nguồn ảnh).
   const onRetake = () => {
+    qualitySeqRef.current += 1; // vô hiệu hoá kết quả kiểm tra còn đang chạy
     setCaptured(emptyCapture());
+    setPreviewError(false);
     setQuality(null);
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScreenHeader
-        title="Quét mẫu lá"
-        subtitle={captured.uri ? 'Kiểm tra ảnh trước khi phân tích' : 'Chụp hoặc chọn ảnh lá cây'}
-        onBack={onBack}
-      />
+      <FadeInView translateY={6} duration={200}>
+        <ScreenHeader
+          title="Quét mẫu lá"
+          subtitle={captured.uri ? 'Kiểm tra ảnh trước khi phân tích' : 'Chụp hoặc chọn ảnh lá cây'}
+          onBack={onBack}
+        />
+      </FadeInView>
 
       <ScrollView
         contentContainerStyle={{
@@ -252,20 +290,23 @@ const CameraScreen = ({ navigation }) => {
         }}>
         {/* Khung ảnh */}
         <View style={styles.viewport}>
-          {captured.uri ? (
+          {captured.uri && !previewError ? (
             <Image
               source={{ uri: captured.uri }}
               style={styles.viewportImg}
               resizeMode="cover"
-              onError={(e) => console.warn('Camera preview error:', e.nativeEvent?.error)}
+              onError={(e) => {
+                console.warn('Camera preview error:', e.nativeEvent?.error);
+                setPreviewError(true);
+              }}
             />
           ) : (
             <View style={styles.placeholder}>
               <View style={styles.placeholderIcon}>
-                <Icon name="photo_camera" size={26} color={colors.primary} />
+                <Icon name={captured.uri ? 'error' : 'photo_camera'} size={26} color={captured.uri ? colors['status-danger'] : colors.primary} />
               </View>
               <Text style={[typography.body.md, { color: colors.muted, textAlign: 'center' }]}>
-                Chưa có ảnh mẫu lá
+                {captured.uri ? 'Không hiển thị được ảnh đã chọn. Vui lòng chọn ảnh khác.' : 'Chưa có ảnh mẫu lá'}
               </Text>
             </View>
           )}
@@ -332,8 +373,8 @@ const CameraScreen = ({ navigation }) => {
               variant="outline"
               onPress={onRetake}
               style={styles.actionBtn}
-              accessibilityLabel="Chọn ảnh khác">
-              Chọn ảnh khác
+              accessibilityLabel="Xoá ảnh đã chọn">
+              Xoá ảnh
             </Button>
             <Button
               variant="primary"
@@ -350,6 +391,8 @@ const CameraScreen = ({ navigation }) => {
               variant="primary"
               iconName="photo_camera"
               onPress={captureFromSystemCamera}
+              disabled={picking}
+              loading={picking}
               style={styles.actionBtn}
               accessibilityLabel="Chụp ảnh mẫu lá">
               Chụp ảnh
@@ -358,6 +401,7 @@ const CameraScreen = ({ navigation }) => {
               variant="outline"
               iconName="photo_library"
               onPress={openImageLibrary}
+              disabled={picking}
               style={styles.actionBtn}
               accessibilityLabel="Chọn ảnh từ thư viện">
               Thư viện
@@ -401,7 +445,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cropChip: {
-    paddingHorizontal: 14,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: colors['surface-container-low'] || colors.surface,

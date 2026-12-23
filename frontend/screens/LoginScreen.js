@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Login Screen (Minimalist)
+ * DetectPlanet — Login Screen (Minimalist)
  *
  * Minimalist login screen. No icon logo — a small green mark + wordmark.
  * Green accent as the sole highlight, clean white surface on white canvas.
@@ -13,17 +13,13 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
-  Platform,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
-import { colors, typography } from '../utils/theme';
+import { colors } from '../utils/theme';
 import { openGoogleLogin, finishGoogleLogin, googleErrorHint } from '../services/auth';
 import { Button } from '../components';
-
-const isWeb = Platform.OS === 'web';
+import { FadeInView } from '../components/motion';
 
 export default function LoginScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
@@ -39,7 +35,7 @@ export default function LoginScreen({ navigation }) {
       Alert.alert(
         'Đăng nhập chưa hoàn tất',
         (err.message || 'Không thể đăng nhập bằng Google. Vui lòng thử lại.') + (hint ? '\n\n' + hint : ''),
-        [{ text: 'Đồng ý' }]
+        [{ text: 'Đã hiểu' }]
       );
     } finally {
       setLoading(false);
@@ -50,19 +46,20 @@ export default function LoginScreen({ navigation }) {
     <View style={styles.container}>
       <View style={styles.content}>
         {/* Green mark + text */}
-        <View style={styles.logoContainer}>
+        <FadeInView delay={0} translateY={10} style={styles.logoContainer}>
           <View style={styles.greenMark}>
             <View style={styles.greenDot} />
           </View>
           <Text style={styles.appName}>
-            AgriScan AI
+            DetectPlanet
           </Text>
           <Text style={styles.tagline}>
-            Chẩn đoán sâu bệnh và chăm sóc cây trồng
+            Chẩn đoán bệnh hại và chăm sóc cây trồng
           </Text>
-        </View>
+        </FadeInView>
 
         {/* Google Sign-In Button */}
+        <FadeInView delay={90} translateY={10}>
         <Button
           variant="outline"
           iconName="google"
@@ -74,18 +71,23 @@ export default function LoginScreen({ navigation }) {
           accessibilityLabel="Đăng nhập bằng Google">
           Tiếp tục với tài khoản Google
         </Button>
+        </FadeInView>
 
-        <Text style={styles.hint}>
-          Đăng nhập nhanh để đồng bộ nhật ký và báo cáo nông trại
-        </Text>
+        <FadeInView delay={170} translateY={8}>
+          <Text style={styles.hint}>
+            Đăng nhập nhanh để đồng bộ nhật ký và báo cáo nông trại
+          </Text>
+        </FadeInView>
       </View>
 
       {/* Footer */}
-      <View style={styles.footer}>
-        <Text style={styles.copyright}>
-          AgriScan AI — Nông nghiệp thông minh
-        </Text>
-      </View>
+      <FadeInView delay={240}>
+        <View style={styles.footer}>
+          <Text style={styles.copyright}>
+            DetectPlanet — Nông nghiệp thông minh
+          </Text>
+        </View>
+      </FadeInView>
     </View>
   );
 }
@@ -97,7 +99,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 28,
-    paddingTop: Platform.OS === 'ios' ? 0 : 32,
     paddingBottom: 40,
   },
   content: {

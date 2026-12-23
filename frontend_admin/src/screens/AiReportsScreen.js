@@ -3,34 +3,35 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi } from '../hooks/useApi';
+import { useApi, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
 import Icon from '../icons';
-import { colors, font, radius } from '../theme';
+import { colors, font } from '../theme';
+import ReportItems from '../components/ReportItems';
+import { buildReportSavePayload } from '../utils/report';
 import {
-  Badge,
   Button,
   Card,
   Divider,
   ErrorBox,
   Input,
+  InlineLoading,
   KeyValue,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   Row,
-  Screen,
-  SearchBar,
-  Section,
-  StatCard,
   Tabs,
+  ToggleRow,
 } from '../components/UI';
 import {
   fmtDateTime,
   fmtNumber,
+  isValidIsoDate,
   timeAgo,
 } from '../utils/format';
 
@@ -42,9 +43,7 @@ const RANGE_OPTIONS = [
 
 export default function AiReportsScreen() {
   const toast = useToast();
-  const [range, setRange] = useState(7);
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [detailId, setDetailId] = useState(null);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [genRange, setGenRange] = useState(7);
@@ -60,22 +59,29 @@ export default function AiReportsScreen() {
     per_page: 20,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
+  const { refreshing, onRefresh } = useRefresh(reload);
   const items = data?.items || [];
 
   const generate = async () => {
+    if (useCustom) {
+      const from = genFrom.trim();
+      const to = genTo.trim();
+      if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
+        toast.error('Ngày tuỳ chỉnh phải có dạng YYYY-MM-DD hợp lệ.');
+        return;
+      }
+      if (from > to) {
+        toast.error('Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.');
+        return;
+      }
+    }
     setGenBusy(true);
     setAiResult(null);
     try {
       const payload = useCustom
-        ? { from: genFrom, to: genTo }
+        ? { from: genFrom.trim(), to: genTo.trim() }
         : { range: genRange };
-      const result = await api.post('/admin/ai/summary', payload);
+      const result = await api.post('/admin/ai/summary', payload, { timeout: 120000 });
       setAiResult(result);
       toast.success('Đã sinh báo cáo bằng AI.');
     } catch (err) {
@@ -89,46 +95,56 @@ export default function AiReportsScreen() {
     if (!aiResult) return;
     setSaveBusy(true);
     try {
-      await api.post('/admin/ai/reports/save', {
-        from: aiResult.from,
-        to: aiResult.to,
-        report: aiResult.report,
-        metrics: aiResult.metrics,
-        model: aiResult.model,
-      });
+      await api.post('/admin/ai/reports/save', buildReportSavePayload(aiResult));
       toast.success('Đã lưu báo cáo AI.');
       setAiResult(null);
+      setGenerateOpen(false);
       await reload(true);
     } catch (err) {
-      toast.error(err.message || 'Không lưu được báo cáo.');
+      const status = err?.status ? ` (${err.status})` : '';
+      toast.error(`${err.message || 'Không lưu được báo cáo.'}${status}`);
     } finally {
       setSaveBusy(false);
     }
   };
 
-  const remove = (item) => {
-    Alert.alert('Xoá báo cáo AI?', item.title || `Kỳ ${fmtDateTime(item.periodStart)}–${fmtDateTime(item.periodEnd)}`, [
-      { text: 'Huỷ', style: 'cancel' },
-      {
-        text: 'Xoá',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.del(`/admin/ai/reports/${item.id}`);
-            toast.success('Đã xoá báo cáo.');
-            await reload(true);
-          } catch (err) {
-            toast.error(err.message || 'Không xoá được báo cáo.');
-          }
-        },
-      },
-    ]);
-  };
+  const remove = useCallback(
+    (item) => {
+      Alert.alert(
+        'Xoá báo cáo AI?',
+        item.title || `Kỳ ${fmtDateTime(item.periodStart)}–${fmtDateTime(item.periodEnd)}`,
+        [
+          { text: 'Huỷ', style: 'cancel' },
+          {
+            text: 'Xoá',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                await api.del(`/admin/ai/reports/${item.id}`);
+                toast.success('Đã xoá báo cáo.');
+                if (items.length === 1 && page > 1) setPage(page - 1);
+                else await reload(true);
+              } catch (err) {
+                toast.error(err.message || 'Không xoá được báo cáo.');
+              }
+            },
+          },
+        ],
+      );
+    },
+    [toast, items.length, page, reload],
+  );
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(
+    ({ item }) => <AiReportRow item={item} onOpen={setDetailId} onRemove={remove} />,
+    [remove],
+  );
+
+  const header = (
+    <View style={{ gap: 12 }}>
       <Row style={{ justifyContent: 'space-between' }}>
-        <Text style={styles.count}>{items.length} báo cáo đã lưu</Text>
+        <Text style={styles.count}>{fmtNumber(data?.total ?? items.length)} báo cáo đã lưu</Text>
         <Row gap={8}>
           <Button
             title="Tổng hợp AI"
@@ -139,82 +155,45 @@ export default function AiReportsScreen() {
           />
         </Row>
       </Row>
-
-      <Tabs tabs={RANGE_OPTIONS} value={genRange} onChange={setGenRange} />
-      <ToggleRow
-        label="Tuỳ chỉnh khoảng ngày"
-        value={useCustom}
-        onValueChange={setUseCustom}
-      />
-      {useCustom && (
-        <Row gap={8} style={{ marginBottom: 6 }}>
-          <Input
-            label="Từ"
-            value={genFrom}
-            onChangeText={setGenFrom}
-            placeholder="YYYY-MM-DD"
-            style={{ flex: 1 }}
-          />
-          <Input
-            label="Đến"
-            value={genTo}
-            onChangeText={setGenTo}
-            placeholder="YYYY-MM-DD"
-            style={{ flex: 1 }}
-          />
-        </Row>
-      )}
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={3} label="Đang tải báo cáo AI…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      <View style={{ gap: 10 }}>
-        {items.map((item) => (
-          <Card key={item.id} style={styles.card}>
-            <Pressable
-              onPress={() => setDetailId(item.id)}
-              style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
-            >
-              <View style={styles.iconBox}>
-                <Icon name="auto_awesome" size={18} color={colors.purple} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.title} numberOfLines={1}>
-                  {item.title || `Kỳ ${fmtDateTime(item.periodStart)} – ${fmtDateTime(item.periodEnd)}`}
-                </Text>
-                <Text style={styles.meta} numberOfLines={1}>
-                  {item.model || 'AI'} · {timeAgo(item.createdAt)}
-                </Text>
-                <Text style={styles.summary} numberOfLines={3}>
-                  {item.summary}
-                </Text>
-              </View>
-            </Pressable>
-            <Pressable onPress={() => remove(item)} hitSlop={8} style={styles.trash}>
-              <Icon name="trash" size={15} color={colors.muted} />
-            </Pressable>
-          </Card>
-        ))}
-      </View>
+  const empty =
+    loading && !data ? (
+      <Loading rows={3} label="Đang tải báo cáo AI…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <View style={styles.empty}>
+          <Icon name="auto_awesome" size={24} color={colors.muted} />
+          <Text style={styles.emptyTitle}>Chưa có báo cáo AI</Text>
+          <Text style={styles.emptyText}>Bấm “Tổng hợp AI” để sinh báo cáo mới.</Text>
+        </View>
+      </Card>
+    ) : null;
 
-      {items.length === 0 && !loading && (
-        <Card>
-          <View style={styles.empty}>
-            <Icon name="auto_awesome" size={24} color={colors.muted} />
-            <Text style={styles.emptyTitle}>Chưa có báo cáo AI</Text>
-            <Text style={styles.emptyText}>Bấm “Tổng hợp AI” để sinh báo cáo mới.</Text>
-          </View>
-        </Card>
-      )}
+  const footer = data ? (
+    <Pagination
+      page={data.page}
+      perPage={data.per_page}
+      total={data.total}
+      onPage={(next) => setPage(next)}
+    />
+  ) : null;
 
-      {!!data && (
-        <Pagination
-          page={data.page}
-          perPage={data.per_page}
-          total={data.total}
-          onPage={(next) => setPage(next)}
-        />
-      )}
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
 
       <GenerateModal
         visible={generateOpen}
@@ -240,9 +219,46 @@ export default function AiReportsScreen() {
           onClose={() => setDetailId(null)}
         />
       )}
-    </Screen>
+    </>
   );
 }
+
+const AiReportRow = memo(function AiReportRow({ item, onOpen, onRemove }) {
+  return (
+    <Card style={styles.card}>
+      <Pressable
+        onPress={() => onOpen(item.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết báo cáo AI ${item.title || ''}`}
+        style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
+      >
+        <View style={styles.iconBox}>
+          <Icon name="auto_awesome" size={18} color={colors.purple} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.title} numberOfLines={1}>
+            {item.title || `Kỳ ${fmtDateTime(item.periodStart)} – ${fmtDateTime(item.periodEnd)}`}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            {item.model || 'AI'} · {timeAgo(item.createdAt)}
+          </Text>
+          <Text style={styles.summary} numberOfLines={3}>
+            {item.summary}
+          </Text>
+        </View>
+      </Pressable>
+      <Pressable
+        onPress={() => onRemove(item)}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={`Xoá báo cáo AI ${item.title || ''}`}
+        style={styles.trash}
+      >
+        <Icon name="trash" size={15} color={colors.textSecondary} />
+      </Pressable>
+    </Card>
+  );
+});
 
 function GenerateModal({
   visible,
@@ -312,22 +328,12 @@ function GenerateModal({
           <Divider />
           <Text style={styles.resultTitle}>Kết quả AI</Text>
           <Text style={styles.aiSummary}>{result.report?.summary}</Text>
-          {(result.report?.highlights || []).map((item, index) => (
-            <View key={`h-${index}`} style={styles.bulletRow}>
-              <View style={styles.bullet} />
-              <Text style={styles.bulletText}>{item}</Text>
-            </View>
-          ))}
+          <ReportItems items={result.report?.highlights || []} kind="highlight" />
           {(result.report?.actions || []).length > 0 && (
             <>
               <Divider style={{ marginVertical: 4 }} />
               <Text style={styles.aiLabel}>Việc cần làm</Text>
-              {(result.report.actions || []).map((item, index) => (
-                <View key={`a-${index}`} style={styles.bulletRow}>
-                  <Text style={styles.actionIndex}>{index + 1}.</Text>
-                  <Text style={styles.bulletText}>{item}</Text>
-                </View>
-              ))}
+              <ReportItems items={result.report?.actions || []} kind="action" numbered />
             </>
           )}
           <Row gap={8} style={{ justifyContent: 'flex-end', marginTop: 4 }}>
@@ -366,22 +372,12 @@ function AiReportDetail({ id, onClose }) {
           <Text style={styles.detailSummary}>{report.summary}</Text>
           <Divider style={{ marginVertical: 8 }} />
           <Text style={styles.blockTitle}>Nhận định chính</Text>
-          {(report.highlights || []).map((item, index) => (
-            <View key={`h-${index}`} style={styles.bulletRow}>
-              <View style={styles.bullet} />
-              <Text style={styles.bulletText}>{item}</Text>
-            </View>
-          ))}
+          <ReportItems items={report.highlights || []} kind="highlight" />
           {(report.actions || []).length > 0 && (
             <>
               <Divider style={{ marginVertical: 4 }} />
               <Text style={styles.blockTitle}>Việc cần làm</Text>
-              {(report.actions || []).map((item, index) => (
-                <View key={`a-${index}`} style={styles.bulletRow}>
-                  <Text style={styles.actionIndex}>{index + 1}.</Text>
-                  <Text style={styles.bulletText}>{item}</Text>
-                </View>
-              ))}
+              <ReportItems items={report.actions || []} kind="action" numbered />
             </>
           )}
 
@@ -389,7 +385,7 @@ function AiReportDetail({ id, onClose }) {
           <KeyValue
             rows={[
               { label: 'Khoảng ngày', value: `${fmtDateTime(report.periodStart)} – ${fmtDateTime(report.periodEnd)}` },
-              { label: 'Model', value: report.model },
+              { label: 'Mô hình AI', value: report.model },
               { label: 'Tạo lúc', value: fmtDateTime(report.createdAt) },
               { label: 'Mã', value: report.id, mono: true },
             ]}
@@ -398,7 +394,7 @@ function AiReportDetail({ id, onClose }) {
           {!!report.metrics && (
             <>
               <Divider style={{ marginVertical: 8 }} />
-              <Text style={styles.blockTitle}>Số liệu gốc (metrics)</Text>
+              <Text style={styles.blockTitle}>Số liệu gốc</Text>
               <View style={{ maxHeight: 180 }}>
                 <Text style={styles.metricsText}>{JSON.stringify(report.metrics, null, 2)}</Text>
               </View>
@@ -425,7 +421,7 @@ const styles = StyleSheet.create({
   title: { flexShrink: 1, fontFamily: font.semibold, fontSize: 12.5, color: colors.text },
   meta: { fontFamily: font.regular, fontSize: 9.5, color: colors.muted, marginTop: 2 },
   summary: { fontFamily: font.regular, fontSize: 11, lineHeight: 16, color: colors.textSecondary, marginTop: 3 },
-  trash: { position: 'absolute', right: 10, top: 12, padding: 4 },
+  trash: { position: 'absolute', right: 6, top: 8, padding: 8 },
   empty: { alignItems: 'center', paddingVertical: 28, gap: 6 },
   emptyTitle: { fontFamily: font.semibold, fontSize: 13, color: colors.text },
   emptyText: { fontFamily: font.regular, fontSize: 11, color: colors.muted },

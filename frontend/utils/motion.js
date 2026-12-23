@@ -4,18 +4,19 @@
  */
 
 /**
- * AgriScan AI — Motion tokens
+ * DetectPlanet — Motion tokens
  *
  * Toàn bộ chuyển động dùng `Animated` có sẵn của React Native (không cần
  * Reanimated / Gesture Handler, nên không phải build lại APK).
  *
  * Nguyên tắc:
- *  - Ngắn: 160–300ms. Không dùng hiệu ứng dài làm chậm thao tác.
+ *  - Ngắn: 160–300ms.
  *  - Chỉ animate `opacity` + `transform` để chạy trên native driver.
- *  - Tôn trọng "Reduce motion" của hệ điều hành (hook `useReduceMotion`).
+ *  - Tôn trọng "Reduce motion" của hệ điều hành — dùng MỘT subscription
+ *    dùng chung (module-level) thay vì mỗi component tự đăng ký listener.
  */
-import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Easing, Platform } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, Platform } from 'react-native';
 
 /** Thời lượng (ms) theo ngữ cảnh sử dụng. */
 export const duration = {
@@ -26,7 +27,6 @@ export const duration = {
 
 /** Đường cong easing dùng chung. */
 export const easing = {
-  // Vào nhanh, dừng êm — cảm giác "có trọng lượng" nhưng không rườm rà.
   decelerate: Easing.out(Easing.cubic),
   standard: Easing.bezier(0.2, 0, 0, 1),
 };
@@ -49,45 +49,117 @@ export function staggerDelay(index, step = 45, max = 8) {
 }
 
 /**
- * Theo dõi cài đặt "giảm chuyển động" của hệ điều hành.
+ * Tạo một Animated.Value ổn định (khởi tạo lazy 1 lần) — tránh việc
+ * `useRef(new Animated.Value(...)).current` vẫn evaluate `new Animated.Value`
+ * mỗi lần render rồi bỏ đi.
+ */
+export function usePersistentAnimatedValue(initialValue = 0) {
+  const ref = useRef(null);
+  if (ref.current === null) ref.current = new Animated.Value(initialValue);
+  return ref.current;
+}
+
+// ── Shared reduce-motion store ──────────────────────────────────────────
+let reduceMotionValue = false;
+let reduceMotionKnown = false;
+let subscription = null;
+let initStarted = false;
+const motionListeners = new Set();
+
+function notifyMotionListeners() {
+  motionListeners.forEach((fn) => {
+    try { fn(reduceMotionValue); } catch { /* ignore listener error */ }
+  });
+}
+
+function updateReduceMotion(value) {
+  const next = !!value;
+  if (reduceMotionKnown && reduceMotionValue === next) return;
+  reduceMotionValue = next;
+  reduceMotionKnown = true;
+  notifyMotionListeners();
+}
+
+function ensureMotionSubscription() {
+  if (initStarted) return;
+  initStarted = true;
+  try {
+    const result = AccessibilityInfo.isReduceMotionEnabled?.();
+    if (result && typeof result.then === 'function') {
+      result
+        .then((value) => updateReduceMotion(value))
+        .catch(() => { updateReduceMotion(false); });
+    } else if (typeof result === 'boolean') {
+      updateReduceMotion(result);
+    } else {
+      reduceMotionKnown = true;
+    }
+  } catch {
+    reduceMotionKnown = true;
+  }
+  try {
+    subscription = AccessibilityInfo.addEventListener?.(
+      'reduceMotionChanged',
+      (value) => updateReduceMotion(value),
+    );
+  } catch {
+    subscription = null;
+  }
+}
+
+/** Snapshot for non-React code. */
+export function getReduceMotion() {
+  ensureMotionSubscription();
+  return reduceMotionValue;
+}
+
+/**
+ * Hook trả về trạng thái reduce-motion + `ready` (đã đọc xong preference).
+ * FadeInView dùng `ready` để không animate thoáng qua trước khi biết OS setting.
+ */
+export function useReduceMotionState() {
+  const [state, setState] = useState({
+    reduceMotion: reduceMotionValue,
+    ready: reduceMotionKnown,
+  });
+
+  useEffect(() => {
+    ensureMotionSubscription();
+    const listener = (value) => setState({ reduceMotion: value, ready: true });
+    motionListeners.add(listener);
+    // Sync in case the OS value resolved between render and effect.
+    if (reduceMotionKnown) {
+      setState((prev) =>
+        prev.ready && prev.reduceMotion === reduceMotionValue
+          ? prev
+          : { reduceMotion: reduceMotionValue, ready: true },
+      );
+    }
+    return () => { motionListeners.delete(listener); };
+  }, []);
+
+  return state;
+}
+
+/**
+ * Theo dõi cài đặt "giảm chuyển động" của hệ điều hành (dùng chung 1 listener).
  * Khi bật, mọi component motion sẽ hiện ngay lập tức thay vì animate.
  */
 export function useReduceMotion() {
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let mounted = true;
-
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      .then((value) => {
-        if (mounted) setReduceMotion(!!value);
-      })
-      .catch(() => {});
-
-    const subscription = AccessibilityInfo.addEventListener?.(
-      'reduceMotionChanged',
-      (value) => setReduceMotion(!!value),
-    );
-
-    return () => {
-      mounted = false;
-      subscription?.remove?.();
-    };
-  }, []);
-
-  return reduceMotion;
+  return useReduceMotionState().reduceMotion;
 }
 
 /**
  * Đếm số từ 0 → `target` trong `duration` ms (dùng cho điểm tin cậy).
- * Chạy bằng requestAnimationFrame nên chỉ dùng cho vài con số, không dùng
- * cho danh sách dài.
+ * Chạy bằng requestAnimationFrame (JS thread) và throttle setState còn ~30fps
+ * (vẫn trả về number, luôn set đúng `target` ở frame cuối) để giảm re-render.
  */
 export function useCountUp(target, { duration = 700, delay = 0 } = {}) {
-  const reduceMotion = useReduceMotion();
+  const { reduceMotion, ready } = useReduceMotionState();
   const [value, setValue] = useState(reduceMotion ? target : 0);
 
   useEffect(() => {
+    if (!ready) return undefined;
     if (reduceMotion) {
       setValue(target);
       return undefined;
@@ -95,15 +167,25 @@ export function useCountUp(target, { duration = 700, delay = 0 } = {}) {
 
     let frame = null;
     let startTime = null;
+    let lastEmit = -1;
     let cancelled = false;
+    const FRAME_BUDGET_MS = 32; // ~30fps instead of forcing a render every frame
 
     const tick = (now) => {
       if (cancelled) return;
       if (startTime === null) startTime = now;
-      const progress = Math.min(1, (now - startTime) / duration);
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
       const eased = 1 - Math.pow(1 - progress, 3); // easeOutCubic
-      setValue(target * eased);
-      if (progress < 1) frame = requestAnimationFrame(tick);
+      if (progress >= 1) {
+        setValue(target);
+        return;
+      }
+      if (lastEmit < 0 || elapsed - lastEmit >= FRAME_BUDGET_MS) {
+        lastEmit = elapsed;
+        setValue(target * eased);
+      }
+      frame = requestAnimationFrame(tick);
     };
 
     const timer = setTimeout(() => {
@@ -115,9 +197,19 @@ export function useCountUp(target, { duration = 700, delay = 0 } = {}) {
       clearTimeout(timer);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [target, duration, delay, reduceMotion]);
+  }, [target, duration, delay, reduceMotion, ready]);
 
   return value;
 }
 
-export default { duration, easing, spring, nativeDriver, staggerDelay, useReduceMotion, useCountUp };
+export default {
+  duration,
+  easing,
+  spring,
+  nativeDriver,
+  staggerDelay,
+  usePersistentAnimatedValue,
+  useReduceMotion,
+  useReduceMotionState,
+  useCountUp,
+};

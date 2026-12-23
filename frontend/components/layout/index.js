@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Layout component barrel export
+ * DetectPlanet — Layout component barrel export
  */
 export { default as AppHeader } from './AppHeader';
 export { default as ScreenHeader, SCREEN_HEADER_HEIGHT } from './ScreenHeader';

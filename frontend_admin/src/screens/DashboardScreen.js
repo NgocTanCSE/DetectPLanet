@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi } from '../hooks/useApi';
+import { useApi, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
 import Icon from '../icons';
 import { colors, font, radius } from '../theme';
@@ -15,6 +15,7 @@ import {
   Button,
   Divider,
   ErrorBox,
+  InlineLoading,
   Loading,
   Row,
   Screen,
@@ -23,7 +24,9 @@ import {
   StatCard,
 } from '../components/UI';
 import { DayBars, HBar, SeverityBar } from '../components/Charts';
+import ReportItems from '../components/ReportItems';
 import { fmtDateTime, fmtNumber, fmtPercent, severityLabel, timeAgo } from '../utils/format';
+import { buildReportSavePayload } from '../utils/report';
 
 const RANGES = [
   { value: 7, label: '7 ngày' },
@@ -36,23 +39,17 @@ const ACTIVITY_ICON = { scan: 'camera', alert: 'warning', report: 'flag' };
 export default function DashboardScreen({ navigation }) {
   const toast = useToast();
   const [range, setRange] = useState(7);
-  const [refreshing, setRefreshing] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [ai, setAi] = useState(null);
 
   const { data, loading, error, reload } = useApi('/admin/overview', { range });
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
+  const { refreshing, onRefresh } = useRefresh(reload);
 
   const runAi = async () => {
     setAiBusy(true);
     try {
-      const res = await api.post('/admin/ai/summary', { range });
+      const res = await api.post('/admin/ai/summary', { range }, { timeout: 120000 });
       setAi(res);
       toast.success('Đã tổng hợp bằng AI.');
     } catch (err) {
@@ -66,16 +63,11 @@ export default function DashboardScreen({ navigation }) {
     if (!ai) return;
     setSaving(true);
     try {
-      await api.post('/admin/ai/reports/save', {
-        from: ai.from,
-        to: ai.to,
-        report: ai.report,
-        metrics: ai.metrics,
-        model: ai.model,
-      });
+      await api.post('/admin/ai/reports/save', buildReportSavePayload(ai), { timeout: 30000 });
       toast.success('Đã lưu báo cáo AI.');
     } catch (err) {
-      toast.error(err.message || 'Không lưu được báo cáo.');
+      const status = err?.status ? ` (${err.status})` : '';
+      toast.error(`${err.message || 'Không lưu được báo cáo.'}${status}`);
     } finally {
       setSaving(false);
     }
@@ -91,7 +83,7 @@ export default function DashboardScreen({ navigation }) {
 
   if (error && !data) {
     return (
-      <Screen refreshing={refreshing} onRefresh={refresh}>
+      <Screen refreshing={refreshing} onRefresh={onRefresh}>
         <ErrorBox error={error} onRetry={() => reload()} />
       </Screen>
     );
@@ -106,14 +98,15 @@ export default function DashboardScreen({ navigation }) {
   const severity = scans.by_severity || {};
 
   return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
       <Segmented options={RANGES} value={range} onChange={setRange} />
+      {loading && !!data ? <InlineLoading /> : null}
 
       <Row gap={10}>
         <StatCard
           label="Người dùng"
           value={fmtNumber(users.total)}
-          foot={`+${fmtNumber(users.new)} mới · ${fmtNumber(users.active_7d)} active 7d`}
+          foot={`+${fmtNumber(users.new)} mới · ${fmtNumber(users.active_7d)} hoạt động 7 ngày`}
           icon="users"
           tone="blue"
         />
@@ -127,7 +120,7 @@ export default function DashboardScreen({ navigation }) {
       </Row>
       <Row gap={10}>
         <StatCard
-          label="Độ tin cậy TB"
+          label="Độ tin cậy trung bình"
           value={fmtPercent(scans.avg_confidence)}
           foot="Trên các lượt quét hoàn tất"
           icon="verified"
@@ -191,13 +184,9 @@ export default function DashboardScreen({ navigation }) {
         <DayBars data={scans.by_day || []} />
       </Section>
 
-      <Row gap={14} style={{ alignItems: 'flex-start' }}>
-        <View style={{ flex: 1 }}>
-          <Section title="Mức độ phát hiện">
-            <SeverityBar data={severity} />
-          </Section>
-        </View>
-      </Row>
+      <Section title="Mức độ phát hiện">
+        <SeverityBar data={severity} />
+      </Section>
 
       <Section title="Bệnh xuất hiện nhiều" subtitle="Không tính cây khỏe">
         <HBar items={scans.top_diseases || []} color={colors.danger} emptyLabel="Chưa ghi nhận bệnh." />
@@ -223,28 +212,18 @@ export default function DashboardScreen({ navigation }) {
       >
         {!ai ? (
           <Text style={styles.aiHint}>
-            AI sẽ đọc KPI, xu hướng quét, cảnh báo và hàng chờ duyệt trong {range} ngày,
-            rồi trả về nhận định + việc cần làm. Bạn có thể lưu thành báo cáo.
+            AI sẽ đọc các chỉ số tổng quan, xu hướng quét, cảnh báo và hàng chờ duyệt trong {range}{' '}
+            ngày, rồi trả về nhận định và việc cần làm. Bạn có thể lưu thành báo cáo.
           </Text>
         ) : (
           <View style={{ gap: 10 }}>
             <Text style={styles.aiSummary}>{ai.report?.summary}</Text>
-            {(ai.report?.highlights || []).map((item, index) => (
-              <View key={`h-${index}`} style={styles.bulletRow}>
-                <View style={styles.bullet} />
-                <Text style={styles.bulletText}>{item}</Text>
-              </View>
-            ))}
+            <ReportItems items={ai.report?.highlights || []} kind="highlight" />
             {(ai.report?.actions || []).length > 0 && (
               <>
                 <Divider style={{ marginVertical: 4 }} />
                 <Text style={styles.aiLabel}>Việc cần làm</Text>
-                {(ai.report.actions || []).map((item, index) => (
-                  <View key={`a-${index}`} style={styles.bulletRow}>
-                    <Text style={styles.actionIndex}>{index + 1}.</Text>
-                    <Text style={styles.bulletText}>{item}</Text>
-                  </View>
-                ))}
+                <ReportItems items={ai.report?.actions || []} kind="action" numbered />
               </>
             )}
             <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
@@ -304,15 +283,17 @@ export default function DashboardScreen({ navigation }) {
 
 function QuickRow({ icon, tone, title, subtitle, count, onPress }) {
   const toneMap = {
-    amber: { bg: colors.warningSoft, fg: '#92400e' },
-    blue: { bg: colors.infoSoft, fg: '#1d4ed8' },
-    red: { bg: colors.dangerSoft, fg: colors.danger },
+    amber: { bg: colors.warningSoft, fg: colors.warningText },
+    blue: { bg: colors.infoSoft, fg: colors.infoText },
+    red: { bg: colors.dangerSoft, fg: colors.dangerText },
   };
   const t = toneMap[tone] || toneMap.blue;
 
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${fmtNumber(count)} mục`}
       style={({ pressed }) => [styles.quickRow, pressed && { opacity: 0.75 }]}
     >
       <View style={[styles.quickIcon, { backgroundColor: t.bg }]}>

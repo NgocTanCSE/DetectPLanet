@@ -4,25 +4,26 @@
  */
 
 /**
- * AgriScan AI — App entry point (React Native shell)
+ * DetectPlanet — App entry point (React Native shell)
  *
  * Navigation shell routes screens from frontend/screens/ and shared
  * components from frontend/components/. Utilities live in frontend/utils/,
  * hooks in frontend/hooks/, services in frontend/services/.
  * App.js is the single entry point that wires them together.
  */
-import React, { useState, Component, useEffect } from "react";
+import React, { useState, Component, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   StatusBar,
   View,
   Text,
   BackHandler,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { colors, typography } from "./utils/theme";
 import BottomNav from "./components/layout/BottomNav";
-import { useFonts } from "./hooks/useFonts";
-import { verifySession, onAuthStateChanged } from "./services/auth";
+import { verifySession, onAuthStateChanged, handleInitialAuthUrl } from "./services/auth";
+import Config from "react-native-config";
 import LoginScreen from "./screens/LoginScreen";
 import ScreenTransition from "./components/motion/ScreenTransition";
 
@@ -105,9 +106,25 @@ import NotificationsScreen from "./screens/NotificationsScreen";
     notifications: "home",
   };
 
-// Real screens for the remaining nav tabs (were placeholders before)
+  // Real screens for the remaining nav tabs (were placeholders before)
 import GuidesScreen from "./screens/GuidesScreen";
 import SettingsScreen from "./screens/SettingsScreen";
+
+// Static screen map — avoids re-creating switch logic and keeps ActiveScreen
+// identity stable across renders.
+const SCREEN_COMPONENTS = {
+  home: HomeScreen,
+  camera: CameraScreen,
+  scan: ScanScreen,
+  result: ResultScreen,
+  history: HistoryScreen,
+  guides: GuidesScreen,
+  settings: SettingsScreen,
+  chat: ChatScreen,
+  alerts: AlertScreen,
+  report: ReportScreen,
+  notifications: NotificationsScreen,
+};
 
 // ── Chuyển trang ─────────────────────────────────────────────────────────
 // Mỗi màn thuộc một "cột" tab; so sánh chỉ số để biết nên trượt sang phải
@@ -124,6 +141,11 @@ const SCREEN_TAB_INDEX = {
 
 function getTransitionDirection(from, to) {
   if (from === to) return "tab";
+  // Report is a child of Cảnh báo: returning from it to its parent stack
+  // (alerts/home/result) is always a back transition, not a forward one.
+  if (from === "report" && (to === "alerts" || to === "home" || to === "result")) {
+    return "back";
+  }
   const fromIdx = SCREEN_TAB_INDEX[from];
   const toIdx = SCREEN_TAB_INDEX[to];
   // Tab -> màn con, hoặc màn con -> màn con khác: đi sâu.
@@ -142,31 +164,32 @@ function getTransitionDirection(from, to) {
 // cần buộc định danh, ví dụ chạy thử nghiệm báo cáo cộng đồng). JS đọc biến
 // này lúc chạy nên chỉ cần reload Metro, không phải build lại APK.
 function isAuthRequired() {
-  try {
-    const Config = require('react-native-config');
-    if (Config && Config.REQUIRE_LOGIN === 'true') return true;
-  } catch {
-    /* react-native-config chưa cài → không chặn người dùng */
-  }
+  if (Config && Config.REQUIRE_LOGIN === 'true') return true;
   return false;
 }
 const REQUIRE_LOGIN = isAuthRequired();
 
 export default function App() {
-  const { loaded: fontsLoaded } = useFonts();
   const [screen, setScreen] = useState("home");
   const [params, setParams] = useState({});
   const [user, setUser] = useState(null);
-  const [authReady, setAuthReady] = useState(!REQUIRE_LOGIN);
+  // Always wait for auth/token hydration before rendering any screen, so the
+  // first API calls from Home carry the persisted bearer token.
+  const [authReady, setAuthReady] = useState(false);
   // Hướng chuyển trang: 'forward' (đi sâu), 'back' (quay lại), 'tab' (đổi tab).
   // Dùng cho <ScreenTransition> để trượt đúng chiều.
   const [transitionDir, setTransitionDir] = useState("tab");
 
-  const goTo = (nextScreen, nextParams = {}) => {
+  // Always-fresh params ref for the hardware-back callback without re-binding
+  // the BackHandler listener every time params changes.
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const goTo = useCallback((nextScreen, nextParams = {}) => {
     setTransitionDir(getTransitionDirection(screen, nextScreen));
     setParams(nextParams);
     setScreen(nextScreen);
-  };
+  }, [screen]);
 
   // BottomNav is hidden on the full-screen camera flow and on the result
   // screen (result has its own quick action bar). It stays available on all
@@ -177,101 +200,123 @@ export default function App() {
   // reachable there instead of leaving the user with a single back arrow.
   const hideBottomNav = screen === "scan" || screen === "result";
   // ── Android hardware back handler ─────────────────────────────────────
-  useEffect(() => {
-    const handleBack = () => {
-      if (screen !== "home") {
-        const prevMap = {
-          camera: "home",
-          scan: "home",
-          result: "home",
-          history: "home",
-          guides: "home",
-          chat: "home",
-          settings: "home",
-          alerts: "home",
-          report: "alerts",
-          notifications: "home",
-        };
-        setParams({});
-        const target = prevMap[screen] || "home";
-        setTransitionDir(getTransitionDirection(screen, target));
-        setScreen(target);
-        return true;
+  const handleBack = useCallback(() => {
+    if (screen === "home") return false;
+
+    let target = "home";
+    let nextParams = {};
+
+    if (screen === "report") {
+      // ReportScreen supports being opened from result (with scanId), home,
+      // or alerts via params.from / params.fromParams. Mirror its back target.
+      const currentParams = paramsRef.current;
+      const from = currentParams?.from;
+      const fromScanId = currentParams?.fromParams?.scanId || currentParams?.scanId;
+      if (from === "result" && fromScanId) {
+        target = "result";
+        nextParams = { scanId: fromScanId };
+      } else if (from === "home") {
+        target = "home";
+      } else {
+        target = "alerts";
       }
-      return false;
-    };
-    const subscription = BackHandler.addEventListener("hardwareBackPress", handleBack);
-    return () => subscription.remove();
+    } else {
+      const prevMap = {
+        camera: "home",
+        scan: "home",
+        result: "home",
+        history: "home",
+        guides: "home",
+        chat: "home",
+        settings: "home",
+        alerts: "home",
+        notifications: "home",
+      };
+      target = prevMap[screen] || "home";
+    }
+
+    setParams(nextParams);
+    // Hardware back is always a "back" gesture (including report → alerts,
+    // which are both sub-screens in SCREEN_TAB_INDEX).
+    setTransitionDir("back");
+    setScreen(target);
+    return true;
   }, [screen]);
 
-  // Khôi phục phiên đã lưu (nếu có). Khi không bắt buộc đăng nhập, việc này
-  // chỉ để Trang chủ / Cài đặt hiện đúng tên và avatar.
   useEffect(() => {
-    verifySession().then((u) => {
-      setUser(u);
+    const subscription = BackHandler.addEventListener("hardwareBackPress", handleBack);
+    return () => subscription.remove();
+  }, [handleBack]);
+
+  // Khôi phục phiên đã lưu (nếu có) sau khi hydrate token từ EncryptedStorage
+  // và xử lý deep link đăng nhập khi app vừa được mở từ trình duyệt (cold start).
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try { await handleInitialAuthUrl(); } catch { /* ignore */ }
+      let restored = null;
+      try { restored = await verifySession(); } catch { restored = null; }
+      if (!alive) return;
+      setUser(restored || null);
       setAuthReady(true);
-    });
+    })();
+    return () => { alive = false; };
   }, []);
 
-  // Đồng bộ trạng thái đăng nhập giữa các màn hình (đăng nhập / đăng xuất).
+  // Đồng bộ trạng thái đăng nhập giữa các màn hình (đăng nhập / đăng xuất / 401).
   useEffect(() => {
-    const unsub = onAuthStateChanged((u) => setUser(u));
+    const unsub = onAuthStateChanged((u) => {
+      setUser(u);
+      // With REQUIRE_LOGIN, losing the session (logout/401) must drop any
+      // protected params and land back on a clean Login screen immediately.
+      // In guest mode keep the current screen untouched.
+      if (REQUIRE_LOGIN && !u) {
+        setParams({});
+        setScreen("home");
+      }
+    });
     return unsub;
   }, []);
 
   // Passed to every screen so they can navigate and pass data without external router.
-  const navigation = {
-    screen,
-    params,
-    navigate: (nextScreen, nextParams = {}) => {
-      goTo(nextScreen, nextParams);
-    },
-  };
+  const navigation = useMemo(
+    () => ({
+      screen,
+      params,
+      navigate: goTo,
+    }),
+    [screen, params, goTo],
+  );
 
-  let ActiveScreen;
-  switch (screen) {
-    case "home":
-      ActiveScreen = HomeScreen;
-      break;
-    case "camera":
-      ActiveScreen = CameraScreen;
-      break;
-    case "scan":
-      ActiveScreen = ScanScreen;
-      break;
-    case "result":
-      ActiveScreen = ResultScreen;
-      break;
-    case "history":
-      ActiveScreen = HistoryScreen;
-      break;
-    case "guides":
-      ActiveScreen = GuidesScreen;
-      break;
-    case "settings":
-      ActiveScreen = SettingsScreen;
-      break;
-    case "chat":
-      ActiveScreen = ChatScreen;
-      break;
-    case "alerts":
-      ActiveScreen = AlertScreen;
-      break;
-    case "report":
-      ActiveScreen = ReportScreen;
-      break;
-    case "notifications":
-      ActiveScreen = NotificationsScreen;
-      break;
-    default:
-      ActiveScreen = HomeScreen;
+  const handleTabPress = useCallback((tab) => {
+    goTo(tab);
+  }, [goTo]);
+
+  const ActiveScreen = SCREEN_COMPONENTS[screen] || HomeScreen;
+  const route = useMemo(() => ({ params }), [params]);
+
+  // Wait for token hydration + session verification before rendering screens.
+  if (!authReady) {
+    return (
+      <SafeAreaProvider>
+        <ErrorBoundary>
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: colors.paper,
+              alignItems: "center",
+              justifyContent: "center",
+            }}>
+            <StatusBar barStyle="dark-content" backgroundColor={colors.paper} />
+            <ActivityIndicator size="small" color={colors.primary} />
+          </View>
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    );
   }
 
-  // When the auth gate is OFF (requireAuth not set — the default), the app is
-  // usable without Google credentials, so render the Home screen directly.
-  // Only fall back to Login when auth is actually required AND we have no
-  // verified session yet.
-  if (REQUIRE_LOGIN && (!authReady || !user)) {
+  // Auth gate: only when REQUIRE_LOGIN is enabled AND there is no verified user.
+  if (REQUIRE_LOGIN && !user) {
     const loginNav = {
       navigate: (nextScreen, nextParams = {}) => {
         setParams(nextParams);
@@ -295,10 +340,14 @@ export default function App() {
   return (
     <ErrorBoundary>
       <SafeAreaProvider>
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        {/* Top inset is owned by each screen (ScreenHeader/Home via
+            useTopInset → useSafeAreaInsets); bottom is kept here for
+            non-nav screens' action bars, while BottomNav pads itself by
+            insets.bottom so its icons never sit under the home indicator. */}
+        <SafeAreaView edges={["left", "right", "bottom"]} style={{ flex: 1, backgroundColor: colors.background }}>
           <StatusBar barStyle="dark-content" backgroundColor={colors.paper} />
           <ScreenTransition key={screen} direction={transitionDir}>
-            <ActiveScreen navigation={navigation} route={{ params }} />
+            <ActiveScreen navigation={navigation} route={route} />
           </ScreenTransition>
           {/* BottomNav is hidden on the full-screen task flows (camera / scan) so it
               cannot overlap the camera shutter and the analysis preview sheet's
@@ -309,9 +358,7 @@ export default function App() {
           {hideBottomNav ? null : (
             <BottomNav
               activeTab={SCREEN_TO_TAB[screen] || "home"}
-              onTabPress={(tab) => {
-                goTo(tab);
-              }}
+              onTabPress={handleTabPress}
             />
           )}
         </SafeAreaView>

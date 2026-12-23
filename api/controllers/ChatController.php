@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Chat controller.
+ * DetectPlanet — Chat controller.
  * POST   /chat           → AI reply (persists the exchange per user)
  * GET    /chat/history   → lịch sử chat của tài khoản đang đăng nhập
  * DELETE /chat/history   → xoá lịch sử chat của tài khoản (nút "cuộc trò chuyện mới")
@@ -23,14 +23,15 @@ class ChatController {
         if ($method === 'GET' && $target === 'chat/history') {
             return $this->handleHistory();
         }
-        if ($method === 'POST' && $target === 'chat/history/clear') {
+        if (($method === 'POST' && $target === 'chat/history/clear')
+            || ($method === 'DELETE' && $target === 'chat/history')) {
             return $this->handleClearHistory();
         }
         return $this->handleChat();
     }
 
     private function handleChat() {
-        $rlKey = (($_SERVER['REMOTE_ADDR'] ?? 'unknown') . ':chat');
+        $rlKey = (clientIp() . ':chat');
         if (!rateLimit($rlKey)) {
             sendJson([
                 'error'   => 'Rate limit exceeded',
@@ -39,7 +40,7 @@ class ChatController {
             return;
         }
 
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
         $messages = $body['messages'] ?? [];
         if (empty($messages) || !is_array($messages)) {
             sendJson(['error' => 'No messages provided'], 400);

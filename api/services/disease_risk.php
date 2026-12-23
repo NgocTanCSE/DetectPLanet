@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Bảng luật rủi ro bệnh theo thời tiết (GĐ2).
+ * DetectPlanet — Bảng luật rủi ro bệnh theo thời tiết (GĐ2).
  *
  * NGUYÊN TẮC:
  *  - Chỉ đưa vào những bệnh có ngưỡng nhiệt độ/độ ẩm được hướng dẫn BVTV
@@ -204,6 +204,68 @@ function riskDescribe($forecast, array $rule, $window = 5) {
  */
 function riskNormalizeName($value) {
     return vnFold($value);
+}
+
+/**
+ * Ngưỡng điểm rủi ro tối thiểu (luôn trong khoảng 40..100 để severity không
+ * bao giờ rỗng / vi phạm CHECK constraint).
+ */
+function riskThreshold($raw) {
+    $value = is_numeric($raw) ? (int) $raw : 40;
+    if ($value < 40) $value = 40;
+    if ($value > 100) $value = 100;
+    return $value;
+}
+
+/**
+ * Mọi tên/alias đã chuẩn hoá của quy tắc khớp với một nhãn bệnh.
+ * Dùng để tắt cảnh báo weather trùng khi đăng tin official.
+ */
+function riskAliasesForLabel($label) {
+    $norm = riskNormalizeName($label);
+    $names = [];
+    if ($norm !== '') $names[$norm] = true;
+
+    foreach (riskRules() as $rule) {
+        $ruleNames = array_merge(
+            $rule['aliases'] ?? [],
+            [$rule['label'] ?? '', $rule['name_en'] ?? '']
+        );
+        $matched = false;
+        if ($norm !== '') {
+            foreach ($ruleNames as $rn) {
+                $fr = riskNormalizeName($rn);
+                if ($fr !== '' && (strpos($norm, $fr) !== false || strpos($fr, $norm) !== false)) {
+                    $matched = true;
+                    break;
+                }
+            }
+        }
+        if ($matched) {
+            foreach ($ruleNames as $rn) {
+                $fr = riskNormalizeName($rn);
+                if ($fr !== '') $names[$fr] = true;
+            }
+        }
+    }
+    return array_keys($names);
+}
+
+/**
+ * Hai nhãn bệnh có khớp nhau (kể cả alias tiếng Anh/tiếng Việt)?
+ */
+function riskDiseaseNamesMatch($labelA, $labelB) {
+    $a = riskNormalizeName($labelA);
+    $b = riskNormalizeName($labelB);
+    if ($a === '' || $b === '') return false;
+    if ($a === $b || strpos($a, $b) !== false || strpos($b, $a) !== false) return true;
+
+    foreach (riskAliasesForLabel($labelA) as $alias) {
+        if ($alias !== '' && (strpos($b, $alias) !== false || strpos($alias, $b) !== false)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**

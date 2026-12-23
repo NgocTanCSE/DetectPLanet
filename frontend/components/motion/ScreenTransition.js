@@ -21,10 +21,12 @@ import FadeInView from './FadeInView';
 import { duration } from '../../utils/motion';
 
 const OFFSET = 26;
+const VALID_DIRECTIONS = ['forward', 'back', 'tab'];
 
 const ScreenTransition = ({ children, direction = 'tab' }) => {
-  const translateX = direction === 'forward' ? OFFSET : direction === 'back' ? -OFFSET : 0;
-  const translateY = direction === 'tab' ? 8 : 0;
+  const dir = VALID_DIRECTIONS.includes(direction) ? direction : 'tab';
+  const translateX = dir === 'forward' ? OFFSET : dir === 'back' ? -OFFSET : 0;
+  const translateY = dir === 'tab' ? 8 : 0;
 
   return (
     <FadeInView

@@ -3,24 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useState } from 'react';
+import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi, useDebounced } from '../hooks/useApi';
+import { useApi, useDebounced, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
-import Icon from '../icons';
-import { colors, font, radius } from '../theme';
+import { colors, font } from '../theme';
 import {
   Badge,
   Button,
   Card,
+  Empty,
   ErrorBox,
   Input,
+  InlineLoading,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   Row,
-  Screen,
   SearchBar,
   Select,
   Tabs,
@@ -29,6 +30,7 @@ import {
 import {
   fmtDate,
   fmtNumber,
+  isValidIsoDate,
   severityLabel,
   sourceLabel,
   timeAgo,
@@ -68,8 +70,8 @@ export default function AlertsScreen() {
   const [source, setSource] = useState('all');
   const [active, setActive] = useState('all');
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [editor, setEditor] = useState(null);
+  const [busyId, setBusyId] = useState(null);
 
   const meta = useApi('/admin/alerts/meta');
 
@@ -85,26 +87,72 @@ export default function AlertsScreen() {
     per_page: 20,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
+  const { refreshing, onRefresh } = useRefresh(reload);
 
-  const toggle = async (alert) => {
-    try {
-      await api.post(`/admin/alerts/${alert.id}/toggle`);
-      toast.success(alert.isActive ? 'Đã tắt cảnh báo.' : 'Đã bật cảnh báo.');
-      await reload(true);
-    } catch (err) {
-      toast.error(err.message || 'Không đổi được trạng thái.');
-    }
-  };
+  const toggle = useCallback(
+    async (alert) => {
+      if (busyId) return;
+      setBusyId(alert.id);
+      try {
+        const result = await api.post(`/admin/alerts/${alert.id}/toggle`);
+        const nextActive =
+          typeof result?.isActive === 'boolean' ? result.isActive : !alert.isActive;
+        toast.success(nextActive ? 'Đã bật cảnh báo hiệu lực.' : 'Đã tắt cảnh báo.');
+        await reload(true);
+      } catch (err) {
+        toast.error(err.message || 'Không đổi được trạng thái.');
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [busyId, toast, reload],
+  );
 
   const items = data?.items || [];
+  const openEdit = useCallback((alert) => setEditor({ mode: 'edit', alert }), []);
+  const confirmDelete = useCallback(
+    (alert) => {
+      Alert.alert(
+        'Xoá cảnh báo?',
+        `${alert.diseaseLabel}. Thao tác này không thể hoàn tác.`,
+        [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Xoá',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.del(`/admin/alerts/${alert.id}`);
+              toast.success('Đã xoá cảnh báo.');
+              if (items.length === 1 && page > 1) setPage(page - 1);
+              else await reload(true);
+            } catch (err) {
+              toast.error(err.message || 'Không xoá được cảnh báo.');
+            }
+          },
+        },
+      ]);
+    },
+    [toast, items.length, page, reload],
+  );
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(
+    ({ item }) => (
+      <AlertCard
+        item={item}
+        busy={busyId === item.id}
+        anyBusy={!!busyId}
+        onToggle={toggle}
+        onEdit={openEdit}
+        onDelete={confirmDelete}
+      />
+    ),
+    [busyId, toggle, openEdit, confirmDelete],
+  );
+
+  const header = (
+    <View style={{ gap: 12 }}>
       <Row style={{ justifyContent: 'space-between' }}>
         <Text style={styles.count}>{fmtNumber(data?.total)} cảnh báo</Text>
         <Button
@@ -114,101 +162,50 @@ export default function AlertsScreen() {
           onPress={() => setEditor({ mode: 'create' })}
         />
       </Row>
-
       <SearchBar value={q} onChangeText={setQ} placeholder="Tìm bệnh, mô tả…" />
       <Tabs tabs={SOURCE_TABS} value={source} onChange={setSource} />
       <Tabs tabs={ACTIVE_TABS} value={active} onChange={setActive} />
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={4} label="Đang tải cảnh báo…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      <View style={{ gap: 10 }}>
-        {items.map((alert) => (
-          <Card key={alert.id} style={styles.card}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Row gap={6} style={{ flex: 1, flexWrap: 'wrap' }}>
-                <Badge
-                  label={severityLabel(alert.severity)}
-                  tone={
-                    alert.severity === 'danger'
-                      ? 'red'
-                      : alert.severity === 'warning'
-                      ? 'amber'
-                      : 'green'
-                  }
-                />
-                <Badge label={sourceLabel(alert.source)} tone="blue" />
-                <Badge label={alert.isActive ? 'Hiệu lực' : 'Đã tắt'} tone={alert.isActive ? 'green' : 'slate'} />
-              </Row>
-              <Switch
-                value={!!alert.isActive}
-                onValueChange={() => toggle(alert)}
-                trackColor={{ false: colors.borderStrong, true: colors.primary }}
-                thumbColor={colors.white}
-                style={{ transform: [{ scale: 0.8 }] }}
-              />
-            </Row>
-
-            <Text style={styles.title}>{alert.diseaseLabel}</Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {alert.cropLabel || alert.cropSlug || 'Cây khác'} ·{' '}
-              {alert.province || 'Toàn quốc'} · rủi ro {alert.riskScore}
-            </Text>
-            {!!alert.description && (
-              <Text style={styles.desc} numberOfLines={2}>
-                {alert.description}
-              </Text>
-            )}
-            <Row style={{ justifyContent: 'space-between', marginTop: 2 }}>
-              <Text style={styles.date}>
-                {fmtDate(alert.validFrom)} → {fmtDate(alert.validTo)} · {timeAgo(alert.createdAt)}
-              </Text>
-              <Row gap={6}>
-                <Button
-                  title="Sửa"
-                  size="sm"
-                  variant="secondary"
-                  icon="edit"
-                  onPress={() => setEditor({ mode: 'edit', alert })}
-                />
-                <Button
-                  title="Xoá"
-                  size="sm"
-                  variant="ghost"
-                  icon="trash"
-                  onPress={() =>
-                    Alert.alert('Xoá cảnh báo?', alert.diseaseLabel, [
-                      { text: 'Huỷ', style: 'cancel' },
-                      {
-                        text: 'Xoá',
-                        style: 'destructive',
-                        onPress: async () => {
-                          try {
-                            await api.del(`/admin/alerts/${alert.id}`);
-                            toast.success('Đã xoá cảnh báo.');
-                            await reload(true);
-                          } catch (err) {
-                            toast.error(err.message || 'Không xoá được cảnh báo.');
-                          }
-                        },
-                      },
-                    ])
-                  }
-                />
-              </Row>
-            </Row>
-          </Card>
-        ))}
-      </View>
-
-      {!!data && (
-        <Pagination
-          page={data.page}
-          perPage={data.per_page}
-          total={data.total}
-          onPage={(next) => setPage(next)}
+  const empty =
+    loading && !data ? (
+      <Loading rows={4} label="Đang tải cảnh báo…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <Empty
+          icon="warning"
+          title="Không có cảnh báo phù hợp"
+          message="Thử đổi từ khoá hoặc bộ lọc nguồn/trạng thái."
         />
-      )}
+      </Card>
+    ) : null;
+
+  const footer = data ? (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      <Pagination
+        page={data.page}
+        perPage={data.per_page}
+        total={data.total}
+        onPage={(next) => setPage(next)}
+      />
+    </Card>
+  ) : null;
+
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
 
       {!!editor && (
         <AlertEditor
@@ -220,9 +217,86 @@ export default function AlertsScreen() {
           onDone={() => reload(true)}
         />
       )}
-    </Screen>
+    </>
   );
 }
+
+const AlertCard = memo(function AlertCard({
+  item,
+  busy,
+  anyBusy,
+  onToggle,
+  onEdit,
+  onDelete,
+}) {
+  return (
+    <Card style={styles.card}>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <Row gap={6} style={{ flex: 1, flexWrap: 'wrap' }}>
+          <Badge
+            label={severityLabel(item.severity)}
+            tone={
+              item.severity === 'danger'
+                ? 'red'
+                : item.severity === 'warning'
+                ? 'amber'
+                : 'green'
+            }
+          />
+          <Badge label={sourceLabel(item.source)} tone="blue" />
+          <Badge
+            label={item.isActive ? 'Hiệu lực' : 'Đã tắt'}
+            tone={item.isActive ? 'green' : 'slate'}
+          />
+        </Row>
+        <Switch
+          value={!!item.isActive}
+          onValueChange={() => onToggle(item)}
+          disabled={busy || anyBusy}
+          trackColor={{ false: colors.borderStrong, true: colors.primary }}
+          thumbColor={colors.white}
+          accessibilityLabel={`${item.isActive ? 'Tắt' : 'Bật'} cảnh báo ${item.diseaseLabel}`}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: !!item.isActive, disabled: busy || anyBusy, busy }}
+          style={{ transform: [{ scale: 0.8 }], opacity: busy ? 0.5 : 1 }}
+        />
+      </Row>
+
+      <Text style={styles.title}>{item.diseaseLabel}</Text>
+      <Text style={styles.meta} numberOfLines={1}>
+        {item.cropLabel || item.cropSlug || 'Cây khác'} · {item.province || 'Toàn quốc'} · rủi
+        ro {item.riskScore}
+      </Text>
+      {!!item.description && (
+        <Text style={styles.desc} numberOfLines={2}>
+          {item.description}
+        </Text>
+      )}
+      <Row style={{ justifyContent: 'space-between', marginTop: 2 }}>
+        <Text style={styles.date}>
+          {fmtDate(item.validFrom)} → {fmtDate(item.validTo)} · {timeAgo(item.createdAt)}
+        </Text>
+        <Row gap={6}>
+          <Button
+            title="Sửa"
+            size="sm"
+            variant="secondary"
+            icon="edit"
+            onPress={() => onEdit(item)}
+          />
+          <Button
+            title="Xoá"
+            size="sm"
+            variant="ghost"
+            icon="trash"
+            disabled={busy || anyBusy}
+            onPress={() => onDelete(item)}
+          />
+        </Row>
+      </Row>
+    </Card>
+  );
+});
 
 function AlertEditor({ alert, crops, provinces, onClose, onDone }) {
   const toast = useToast();
@@ -250,6 +324,20 @@ function AlertEditor({ alert, crops, provinces, onClose, onDone }) {
   const submit = async () => {
     if (!label.trim() || !name.trim()) {
       toast.error('Nhập tên bệnh (hiển thị) và tên kỹ thuật.');
+      return;
+    }
+    const fromText = validFrom.trim();
+    const toText = validTo.trim();
+    if (fromText && !isValidIsoDate(fromText)) {
+      toast.error('Ngày “Hiệu lực từ” phải có dạng YYYY-MM-DD hợp lệ.');
+      return;
+    }
+    if (toText && !isValidIsoDate(toText)) {
+      toast.error('Ngày “Đến” phải có dạng YYYY-MM-DD hợp lệ.');
+      return;
+    }
+    if (fromText && toText && fromText > toText) {
+      toast.error('Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.');
       return;
     }
     setSaving(true);

@@ -63,6 +63,10 @@ react {
 
 /**
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ *
+ * Giữ false cho tới khi có release keystore thật và đã test kỹ R8/minify trên
+ * thiết bị (react-native-config, encrypted-storage, device-info cần keep rule
+ * riêng). Bật lên khi release pipeline đã có bước kiểm thử APK thực tế.
  */
 def enableProguardInReleaseBuilds = false
 
@@ -79,6 +83,26 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// ── Release signing (không commit keystore/password) ──────────────────────
+// Đọc từ `android/keystore.properties` (xem keystore.properties.example) hoặc
+// biến môi trường RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD /
+// RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD. Không có cấu hình nào thì fallback
+// debug.keystore (chỉ dùng nội bộ/dev, KHÔNG phát hành Play Store).
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseStorePath = System.getenv("RELEASE_STORE_FILE") ?: keystoreProperties.getProperty("storeFile", "")
+def releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword", "")
+def releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias", "")
+def releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword", "")
+def releaseStoreFile = releaseStorePath
+    ? (releaseStorePath.startsWith("/") ? file(releaseStorePath) : rootProject.file(releaseStorePath))
+    : null
+def hasReleaseKeystore = releaseStoreFile != null && releaseStoreFile.exists()
+    && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -91,9 +115,6 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0.0"
-
-        // Manifest placeholders
-        manifestPlaceholders = [usesCleartextTraffic: true]
     }
     signingConfigs {
         debug {
@@ -102,15 +123,26 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseKeystore) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            } else {
+                logger.warn("⚠️  Release signing chưa cấu hình (keystore.properties hoặc RELEASE_* env) — tạm ký bằng debug.keystore; KHÔNG phát hành APK này.")
+                signingConfig signingConfigs.debug
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }

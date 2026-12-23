@@ -3,18 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { api } from '../api/client';
-import { useApi } from '../hooks/useApi';
+import { useApi, useRefresh } from '../hooks/useApi';
 import { useToast } from '../components/Toast';
-import Icon from '../icons';
 import { colors, font, radius } from '../theme';
 import {
   Badge,
   Button,
   Card,
-  Divider,
   ErrorBox,
   KeyValue,
   Loading,
@@ -29,31 +27,42 @@ import {
   timeAgo,
 } from '../utils/format';
 
+const JOB_STATUS_META = {
+  ok: { label: 'Thành công', tone: 'green' },
+  error: { label: 'Lỗi', tone: 'red' },
+  running: { label: 'Đang chạy', tone: 'amber' },
+  skipped: { label: 'Đã bỏ qua', tone: 'slate' },
+  degraded: { label: 'Cảnh báo', tone: 'amber' },
+  locked: { label: 'Đang bận', tone: 'amber' },
+  never: { label: 'Chưa chạy', tone: 'slate' },
+  idle: { label: 'Chưa chạy', tone: 'slate' },
+  not_run: { label: 'Chưa chạy', tone: 'slate' },
+  pending: { label: 'Chưa chạy', tone: 'slate' },
+};
+
 export default function SystemScreen() {
   const toast = useToast();
-  const [refreshing, setRefreshing] = useState(false);
   const [runningJob, setRunningJob] = useState(null);
 
   const { data, loading, error, reload } = useApi('/admin/system');
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
-  useEffect(() => {
-    reload();
-  }, [reload]);
+  const { refreshing, onRefresh } = useRefresh(reload);
 
   const runJob = async (jobName) => {
+    if (runningJob) return;
     setRunningJob(jobName);
     try {
-      await api.post('/admin/jobs/run', { job: jobName });
-      toast.success(`Đã chạy job ${jobName}.`);
+      const result = await api.post('/admin/jobs/run', { job: jobName });
+      if (result && result.ok === false) {
+        toast.error(result.message || `Không chạy được tác vụ ${jobName}.`);
+      } else {
+        const msg = result?.message ? `: ${result.message}` : '';
+        toast.success(`Đã chạy tác vụ ${jobName}${msg}`);
+      }
       await reload(true);
     } catch (err) {
-      toast.error(err.message || `Không chạy được job ${jobName}.`);
+      const status = err?.status ? ` (${err.status})` : '';
+      const detail = err?.message || 'Lỗi không xác định';
+      toast.error(`Không chạy được tác vụ ${jobName}: ${detail}${status}`);
     } finally {
       setRunningJob(null);
     }
@@ -61,7 +70,7 @@ export default function SystemScreen() {
 
   if (loading && !data) {
     return (
-      <Screen refreshing={refreshing} onRefresh={refresh}>
+      <Screen refreshing={refreshing} onRefresh={onRefresh}>
         <Loading rows={4} label="Đang tải trạng thái hệ thống…" />
       </Screen>
     );
@@ -69,7 +78,7 @@ export default function SystemScreen() {
 
   if (error && !data) {
     return (
-      <Screen refreshing={refreshing} onRefresh={refresh}>
+      <Screen refreshing={refreshing} onRefresh={onRefresh}>
         <ErrorBox error={error} onRetry={() => reload()} />
       </Screen>
     );
@@ -80,76 +89,87 @@ export default function SystemScreen() {
   const auth = data?.auth || {};
 
   return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
       <Section title="Sức khoẻ dịch vụ">
-        <Row gap={8}>
-          <Badge label={data?.db?.connected ? 'PostgreSQL kết nối' : 'PostgreSQL lỗi'} tone={data?.db?.connected ? 'green' : 'red'} />
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>
           <Badge
-            label={data?.ai?.configured ? 'Cloudflare AI sẵn sàng' : 'AI chưa cấu hình'}
+            label={data?.db?.connected ? 'Cơ sở dữ liệu: đã kết nối' : 'Cơ sở dữ liệu: lỗi kết nối'}
+            tone={data?.db?.connected ? 'green' : 'red'}
+          />
+          <Badge
+            label={data?.ai?.configured ? 'AI Cloudflare: sẵn sàng' : 'AI Cloudflare: chưa cấu hình'}
             tone={data?.ai?.configured ? 'green' : 'amber'}
           />
-          <Badge label={`ADMIN_TOKEN: ${auth.admin_token ? 'có' : 'thiếu'}`} tone={auth.admin_token ? 'green' : 'red'} />
+          <Badge
+            label={`Mã quản trị: ${auth.admin_token ? 'đã cấu hình' : 'chưa cấu hình'}`}
+            tone={auth.admin_token ? 'green' : 'red'}
+          />
         </Row>
         <KeyValue
           rows={[
-            { label: 'Chat model', value: data?.ai?.chat_model },
-            { label: 'Vision model', value: data?.ai?.vision_model },
-            { label: 'Timeout AI', value: `${data?.ai?.timeout || 0}s` },
-            { label: 'Bắt buộc auth', value: auth.require_auth ? 'Có' : 'Không' },
-            { label: 'Bắt buộc login', value: auth.require_login ? 'Có' : 'Không' },
+            { label: 'Mô hình chat', value: data?.ai?.chat_model },
+            { label: 'Mô hình phân tích ảnh', value: data?.ai?.vision_model },
+            { label: 'Thời gian chờ AI', value: `${data?.ai?.timeout || 0} giây` },
+            { label: 'Bắt buộc xác thực', value: auth.require_auth ? 'Có' : 'Không' },
+            { label: 'Bắt buộc đăng nhập', value: auth.require_login ? 'Có' : 'Không' },
             { label: 'Thời gian máy chủ', value: data?.time ? fmtDateTime(data.time) : '—' },
           ]}
         />
       </Section>
 
-      <Section title="Job scheduler" subtitle={`${jobs.length} job đã đăng ký`}>
+      <Section title="Tác vụ định kỳ" subtitle={`${jobs.length} tác vụ đã đăng ký`}>
         <View style={{ gap: 8 }}>
-          {jobs.map((job) => (
-            <Card key={job.name} style={styles.jobCard}>
-              <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <View style={{ flex: 1 }}>
-                  <Row gap={6}>
-                    <Text style={styles.jobName} numberOfLines={1}>{job.name}</Text>
-                    <Badge
-                      label={
-                        job.lastStatus === 'ok'
-                          ? 'OK'
-                          : job.lastStatus === 'error'
-                          ? 'Lỗi'
-                          : job.lastStatus === 'running'
-                          ? 'Đang chạy'
-                          : 'Chưa chạy'
-                      }
-                      tone={
-                        job.lastStatus === 'ok'
-                          ? 'green'
-                          : job.lastStatus === 'error'
-                          ? 'red'
-                          : 'amber'
-                      }
-                    />
-                  </Row>
-                  <Text style={styles.jobMeta} numberOfLines={1}>
-                    Lần chạy gần nhất: {job.lastRunAt ? timeAgo(job.lastRunAt) : 'chưa bao giờ'}
-                    {job.lastDurationMs && ` · ${Math.round(job.lastDurationMs / 1000)}s`}
-                  </Text>
-                  {job.lastMessage && (
-                    <Text style={styles.jobMsg} numberOfLines={3}>
-                      {job.lastMessage}
+          {jobs.map((job) => {
+            const rawStatus = job.status ?? job.lastStatus;
+            const jobStatus =
+              rawStatus === null || rawStatus === undefined
+                ? 'never'
+                : String(rawStatus).trim().toLowerCase() || 'never';
+            const jobMessage = String(job.message ?? job.lastMessage ?? '').trim();
+            const jobDuration = job.durationMs ?? job.lastDurationMs;
+            const jobRunAt = job.lastRunAt ?? job.runAt ?? null;
+            let effectiveStatus = jobStatus === '' ? 'never' : jobStatus;
+            if (effectiveStatus === 'error' && /^\[RUNNING\]/i.test(jobMessage)) {
+              effectiveStatus = 'running';
+            } else if (effectiveStatus === 'error' && /^\[DEGRADED\]/i.test(jobMessage)) {
+              effectiveStatus = 'degraded';
+            }
+            const statusMeta = JOB_STATUS_META[effectiveStatus] || {
+              label: jobRunAt ? 'Chưa rõ' : 'Chưa chạy',
+              tone: 'slate',
+            };
+            return (
+              <Card key={job.name} style={styles.jobCard}>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1 }}>
+                    <Row gap={6}>
+                      <Text style={styles.jobName} numberOfLines={1}>{job.name}</Text>
+                      <Badge label={statusMeta.label} tone={statusMeta.tone} />
+                    </Row>
+                    <Text style={styles.jobMeta} numberOfLines={1}>
+                      Lần chạy gần nhất: {jobRunAt ? timeAgo(jobRunAt) : 'chưa chạy lần nào'}
+                      {!!jobDuration && ` · ${Math.round(Number(jobDuration) / 1000)} giây`}
                     </Text>
-                  )}
-                </View>
-                <Button
-                  title="Chạy"
-                  size="sm"
-                  icon="play_arrow"
-                  variant={runningJob === job.name ? 'soft' : 'secondary'}
-                  loading={runningJob === job.name}
-                  onPress={() => runJob(job.name)}
-                />
-              </Row>
-            </Card>
-          ))}
+                    {!!jobMessage && (
+                      <Text style={styles.jobMsg} numberOfLines={3}>
+                        {jobMessage}
+                      </Text>
+                    )}
+                  </View>
+                  <Button
+                    title="Chạy"
+                    size="sm"
+                    icon="play_arrow"
+                    variant={runningJob === job.name ? 'soft' : 'secondary'}
+                    loading={runningJob === job.name}
+                    disabled={!!runningJob && runningJob !== job.name}
+                    accessibilityLabel={`Chạy tác vụ ${job.name}`}
+                    onPress={() => runJob(job.name)}
+                  />
+                </Row>
+              </Card>
+            );
+          })}
         </View>
       </Section>
 

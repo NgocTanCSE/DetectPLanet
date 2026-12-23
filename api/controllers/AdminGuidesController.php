@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: quản lý cẩm nang (guides + guide_sections).
+ * DetectPlanet — Admin: quản lý cẩm nang (guides + guide_sections).
  *
  *   GET    /admin/guides
  *   POST   /admin/guides                              {id?, icon?, title, subtitle?, is_published?}
@@ -107,22 +107,42 @@ class AdminGuidesController {
             sendJson(['error' => 'duplicate', 'message' => 'Mã cẩm nang đã tồn tại.', 'field' => 'id'], 409);
         }
 
-        $sort = isset($body['sort_order'])
-            ? (int) $body['sort_order']
-            : (int) $pdo->query("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM guides")->fetchColumn();
+        $published = false;
+        if (array_key_exists('is_published', $body)) {
+            $pb = parseBoolStrict($body['is_published']);
+            if ($pb === null) {
+                sendJson(['error' => 'invalid', 'message' => 'is_published chỉ nhận true/false (0/1).', 'field' => 'is_published'], 400);
+            }
+            $published = $pb;
+        }
 
-        $stmt = $pdo->prepare(
-            "INSERT INTO guides (id, icon, title, subtitle, sort_order, is_published)
-             VALUES (?, ?, ?, ?, ?, ?)"
-        );
-        $stmt->execute([
-            $id,
-            mb_substr(trim((string) ($body['icon'] ?? 'help')), 0, 64),
-            mb_substr(trim((string) $body['title']), 0, 128),
-            mb_substr(trim((string) ($body['subtitle'] ?? '')), 0, 255),
-            $sort,
-            !empty($body['is_published']) ? 1 : 0,
-        ]);
+        try {
+            $pdo->beginTransaction();
+            $maxStmt = $pdo->prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM guides");
+            $maxStmt->execute();
+            $sort = isset($body['sort_order']) ? (int) $body['sort_order'] : (int) $maxStmt->fetchColumn();
+
+            $stmt = $pdo->prepare(
+                "INSERT INTO guides (id, icon, title, subtitle, sort_order, is_published)
+                 VALUES (?, ?, ?, ?, ?, ?)"
+            );
+            $stmt->execute([
+                $id,
+                mb_substr(trim((string) ($body['icon'] ?? 'help')), 0, 64),
+                mb_substr(trim((string) $body['title']), 0, 128),
+                mb_substr(trim((string) ($body['subtitle'] ?? '')), 0, 255),
+                $sort,
+                $published ? 1 : 0,
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'duplicate', 'message' => 'Mã cẩm nang hoặc thứ tự đã tồn tại.', 'field' => 'id'], 409);
+            }
+            error_log('[admin.guide.create] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không tạo được cẩm nang. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.guide.create', 'guides', $id, null, ['title' => $body['title']]);
 
@@ -147,8 +167,12 @@ class AdminGuidesController {
             $params[] = (int) $body['sort_order'];
         }
         if (array_key_exists('is_published', $body)) {
+            $pb = parseBoolStrict($body['is_published']);
+            if ($pb === null) {
+                sendJson(['error' => 'invalid', 'message' => 'is_published chỉ nhận true/false (0/1).', 'field' => 'is_published'], 400);
+            }
             $fields[] = 'is_published = ?';
-            $params[] = !empty($body['is_published']) ? 1 : 0;
+            $params[] = $pb ? 1 : 0;
         }
 
         if (!$fields) {
@@ -157,8 +181,19 @@ class AdminGuidesController {
 
         $fields[] = 'updated_at = CURRENT_TIMESTAMP';
         $params[] = $id;
-        $stmt = $pdo->prepare('UPDATE guides SET ' . implode(', ', $fields) . ' WHERE id = ?');
-        $stmt->execute($params);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('UPDATE guides SET ' . implode(', ', $fields) . ' WHERE id = ?');
+            $stmt->execute($params);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'duplicate', 'message' => 'Dữ liệu cẩm nang bị trùng.', 'field' => 'sort_order'], 409);
+            }
+            error_log('[admin.guide.update] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không cập nhật được cẩm nang. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.guide.update', 'guides', $id, $guide, $body);
         sendJson(['ok' => true]);
@@ -166,7 +201,15 @@ class AdminGuidesController {
 
     private function destroy($pdo, $id) {
         $guide = $this->requireGuide($pdo, $id);
-        $pdo->prepare("DELETE FROM guides WHERE id = ?")->execute([$id]);
+        try {
+            $pdo->beginTransaction();
+            $pdo->prepare("DELETE FROM guides WHERE id = ?")->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.guide.delete] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xoá được cẩm nang. Vui lòng thử lại.'], 500);
+        }
         adminAudit($pdo, 'admin.guide.delete', 'guides', $id, $guide, null);
         sendJson(['ok' => true, 'deleted' => true]);
     }
@@ -178,29 +221,46 @@ class AdminGuidesController {
         $body = adminBody();
         adminRequireFields($body, ['title', 'body']);
 
-        // sort_order có UNIQUE(guide_id, sort_order) → dùng max + 1.
-        $sort = isset($body['sort_order'])
-            ? (int) $body['sort_order']
-            : (int) $pdo->query("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM guide_sections WHERE guide_id = " . $pdo->quote($guideId))->fetchColumn();
+        try {
+            $pdo->beginTransaction();
+            // sort_order có UNIQUE(guide_id, sort_order) → dùng max + 1 trong transaction.
+            if (isset($body['sort_order'])) {
+                $sort = (int) $body['sort_order'];
+            } else {
+                $maxStmt = $pdo->prepare(
+                    "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM guide_sections WHERE guide_id = ?"
+                );
+                $maxStmt->execute([$guideId]);
+                $sort = (int) $maxStmt->fetchColumn();
+            }
 
-        $stmt = $pdo->prepare(
-            "INSERT INTO guide_sections
-                (guide_id, icon, title, body, badge, badge_bg, badge_text, bg, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-             RETURNING id"
-        );
-        $stmt->execute([
-            $guideId,
-            mb_substr(trim((string) ($body['icon'] ?? 'lens_blur')), 0, 64),
-            mb_substr(trim((string) $body['title']), 0, 128),
-            (string) $body['body'],
-            mb_substr(trim((string) ($body['badge'] ?? '')), 0, 64),
-            mb_substr(trim((string) ($body['badge_bg'] ?? '')), 0, 32),
-            mb_substr(trim((string) ($body['badge_text'] ?? '')), 0, 32),
-            mb_substr(trim((string) ($body['bg'] ?? '')), 0, 32),
-            $sort,
-        ]);
-        $newId = (int) $stmt->fetchColumn();
+            $stmt = $pdo->prepare(
+                "INSERT INTO guide_sections
+                    (guide_id, icon, title, body, badge, badge_bg, badge_text, bg, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 RETURNING id"
+            );
+            $stmt->execute([
+                $guideId,
+                mb_substr(trim((string) ($body['icon'] ?? 'lens_blur')), 0, 64),
+                mb_substr(trim((string) $body['title']), 0, 128),
+                (string) $body['body'],
+                mb_substr(trim((string) ($body['badge'] ?? '')), 0, 64),
+                mb_substr(trim((string) ($body['badge_bg'] ?? '')), 0, 32),
+                mb_substr(trim((string) ($body['badge_text'] ?? '')), 0, 32),
+                mb_substr(trim((string) ($body['bg'] ?? '')), 0, 32),
+                $sort,
+            ]);
+            $newId = (int) $stmt->fetchColumn();
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'conflict', 'message' => 'Thứ tự mục (sort_order) bị trùng. Vui lòng chọn số khác.', 'field' => 'sort_order'], 409);
+            }
+            error_log('[admin.guide.section.create] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không tạo được mục cẩm nang. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.guide.section.create', 'guide_sections', (string) $newId, null, ['guide' => $guideId]);
 
@@ -235,8 +295,19 @@ class AdminGuidesController {
 
         $fields[] = 'updated_at = CURRENT_TIMESTAMP';
         $params[] = $sid;
-        $stmt = $pdo->prepare('UPDATE guide_sections SET ' . implode(', ', $fields) . ' WHERE id = ?');
-        $stmt->execute($params);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('UPDATE guide_sections SET ' . implode(', ', $fields) . ' WHERE id = ?');
+            $stmt->execute($params);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'conflict', 'message' => 'Thứ tự mục (sort_order) bị trùng. Vui lòng chọn số khác.', 'field' => 'sort_order'], 409);
+            }
+            error_log('[admin.guide.section.update] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không cập nhật được mục cẩm nang. Vui lòng thử lại.'], 500);
+        }
 
         adminAudit($pdo, 'admin.guide.section.update', 'guide_sections', (string) $sid, $section, $body);
         sendJson(['ok' => true]);
@@ -245,7 +316,15 @@ class AdminGuidesController {
     private function destroySection($pdo, $guideId, $sid) {
         $this->requireGuide($pdo, $guideId);
         $section = $this->requireSection($pdo, $guideId, $sid);
-        $pdo->prepare("DELETE FROM guide_sections WHERE id = ?")->execute([$sid]);
+        try {
+            $pdo->beginTransaction();
+            $pdo->prepare("DELETE FROM guide_sections WHERE id = ?")->execute([$sid]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.guide.section.delete] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xoá được mục cẩm nang. Vui lòng thử lại.'], 500);
+        }
         adminAudit($pdo, 'admin.guide.section.delete', 'guide_sections', (string) $sid, $section, null);
         sendJson(['ok' => true, 'deleted' => true]);
     }
@@ -262,6 +341,9 @@ class AdminGuidesController {
         foreach ($order as $sid) {
             $ids[] = (int) $sid;
         }
+        if (count($ids) !== count(array_unique($ids))) {
+            sendJson(['error' => 'invalid', 'message' => 'Danh sách thứ tự có mục trùng.', 'field' => 'order'], 400);
+        }
 
         // UNIQUE(guide_id, sort_order): đẩy tạm sang số âm rồi ghi thứ tự mới.
         $pdo->beginTransaction();
@@ -276,8 +358,12 @@ class AdminGuidesController {
             }
             $pdo->commit();
         } catch (Throwable $e) {
-            $pdo->rollBack();
-            sendJson(['error' => 'server', 'message' => 'Không đổi được thứ tự: ' . $e->getMessage()], 500);
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($this->isUniqueViolation($e)) {
+                sendJson(['error' => 'conflict', 'message' => 'Thứ tự bị trùng với mục khác trong cẩm nang. Tải lại rồi thử lại.'], 409);
+            }
+            error_log('[admin.guide.reorder] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không đổi được thứ tự. Vui lòng thử lại.'], 500);
         }
 
         adminAudit($pdo, 'admin.guide.section.reorder', 'guide_sections', $guideId, null, ['order' => $ids]);
@@ -285,6 +371,16 @@ class AdminGuidesController {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
+
+    private function isUniqueViolation(Throwable $e) {
+        if ($e instanceof PDOException) {
+            $code = (string) $e->getCode();
+            if ($code === '23505' || $code === '23000') return true;
+            if (isset($e->errorInfo[1]) && (int) $e->errorInfo[1] === 1062) return true;
+        }
+        $msg = strtolower($e->getMessage());
+        return strpos($msg, 'duplicate key') !== false || strpos($msg, 'unique constraint') !== false;
+    }
 
     private function requireGuide($pdo, $id) {
         $stmt = $pdo->prepare("SELECT * FROM guides WHERE id = ?");

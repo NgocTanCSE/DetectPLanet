@@ -1,0 +1,8 @@
+# Copy file này thành .dev.vars khi chạy local (`npm run dev`).
+# .dev.vars đã được gitignore — KHÔNG commit secret thật.
+AI_SHARED_SECRET=change-me-local-dev
+ALLOW_INSECURE_AUTH=false
+IMAGE_URI_ALLOWLIST=
+# Tuỳ chọn override model (mặc định đã đồng bộ backend):
+# VISION_MODEL=@cf/meta/llama-4-scout-17b-16e-instruct
+# CHAT_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast

@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Integration test GĐ4 (cần database thật).
+ * DetectPlanet — Integration test GĐ4 (cần database thật).
  *
  *   docker exec agriscan-api php /var/www/html/tests/integration_g4.php
  *
@@ -121,8 +121,8 @@ try {
     echo "── 5 người → danger ──\n";
     $u4 = $makeUser(4);
     $u5 = $makeUser(5);
-    $makeReport($u4);
-    $makeReport($u5);
+    $r4 = $makeReport($u4);
+    $r5 = $makeReport($u5);
     jobAggregateReports($pdo);
     $stmt = $pdo->prepare(
         "SELECT severity, description FROM crop_disease_alerts
@@ -155,6 +155,18 @@ try {
     $stmt->execute([$other]);
     check('không gửi cho người tỉnh khác', (int) $stmt->fetchColumn() === 0);
     check('không phát sinh thông báo mới', ($res3['notifications'] ?? -1) === 0);
+
+    echo "── cụm dưới ngưỡng → tắt alert cũ ──\n";
+    $pdo->prepare("UPDATE disease_reports SET status='rejected' WHERE id IN (?, ?, ?, ?, ?)")
+        ->execute([$r1, $r2, $r3, $r4, $r5]);
+    jobAggregateReports($pdo);
+    $stmt = $pdo->prepare(
+        "SELECT is_active FROM crop_disease_alerts
+          WHERE source='community' AND disease_label = ?"
+    );
+    $stmt->execute([$label]);
+    $row = $stmt->fetch();
+    check('alert community bị tắt khi không còn đủ người', (int) ($row['is_active'] ?? 1) === 0);
 
 } finally {
     $pdo->rollBack();

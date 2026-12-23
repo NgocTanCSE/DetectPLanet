@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Home controller.
+ * DetectPlanet — Home controller.
  * GET /home, GET /
  */
 
@@ -20,17 +20,27 @@ class HomeController {
 
         $recent = $pdo->query(
             "SELECT id, crop_label, disease, image, confidence, severity, created_at, crop
-             FROM scans WHERE scan_status='done' $scope ORDER BY created_at DESC LIMIT 4"
+             FROM scans WHERE scan_status='done' AND deleted_at IS NULL $scope ORDER BY created_at DESC LIMIT 4"
         )->fetchAll();
 
-        $articles = $pdo->query(
-            "SELECT id, image, label, label_color, time, title, action, tag_bg, url
-             FROM articles ORDER BY time DESC LIMIT 8"
-        )->fetchAll();
+        try {
+            $articles = $pdo->query(
+                "SELECT id, image, label, label_color, time, title, action, tag_bg, url
+                 FROM articles
+                ORDER BY published_at DESC NULLS LAST, created_at DESC
+                LIMIT 8"
+            )->fetchAll();
+        } catch (Throwable $e) {
+            // DB cũ chưa có cột published_at (migration của sub5 sẽ thêm).
+            $articles = $pdo->query(
+                "SELECT id, image, label, label_color, time, title, action, tag_bg, url
+                 FROM articles ORDER BY time DESC LIMIT 8"
+            )->fetchAll();
+        }
 
-        $total   = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE DATE(created_at)=CURRENT_DATE $scope")->fetchColumn();
-        $danger  = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE severity='danger' AND DATE(created_at)=CURRENT_DATE $scope")->fetchColumn();
-        $healthy = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE severity='healthy' AND DATE(created_at)=CURRENT_DATE $scope")->fetchColumn();
+        $total   = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE DATE(created_at)=CURRENT_DATE AND deleted_at IS NULL $scope")->fetchColumn();
+        $danger  = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE severity='danger' AND DATE(created_at)=CURRENT_DATE AND deleted_at IS NULL $scope")->fetchColumn();
+        $healthy = (int) $pdo->query("SELECT COUNT(*) FROM scans WHERE severity='healthy' AND DATE(created_at)=CURRENT_DATE AND deleted_at IS NULL $scope")->fetchColumn();
 
         $stats = [
             ['label' => 'Tổng quan hôm nay', 'value' => (string) $total,   'icon' => 'analytics', 'color' => 'primary'],

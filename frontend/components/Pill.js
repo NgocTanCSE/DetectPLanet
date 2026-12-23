@@ -4,13 +4,13 @@
  */
 
 /**
- * AgriScan AI — Pill component
+ * DetectPlanet — Pill component
  *
  * Bo tròn lớn hơn Badge, dùng làm filter pill hoặc tab nhấn nhá.
  * Hover highlight trên web, màu xanh khi active.
  */
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { colors, radius, interactive } from '../utils/theme';
 
 const isWeb = Platform.OS === 'web';
@@ -60,7 +60,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 38,
+    minHeight: 44,
   },
   active: {
     backgroundColor: colors.primary,

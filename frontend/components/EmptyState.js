@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — EmptyState component
+ * DetectPlanet — EmptyState component
  *
  * Màn hình trống khi không có dữ liệu, kèm thông điệp rõ rõ.
  */
@@ -46,16 +46,16 @@ const styles = StyleSheet.create({
     minHeight: 76,
   },
   message: {
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18,
+    color: colors['on-surface-variant'],
+    fontSize: 14,
+    lineHeight: 20,
     fontWeight: '500',
     fontFamily: 'Inter-Regular',
   },
   subMessage: {
     color: colors.muted,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 17,
     fontWeight: '400',
     fontFamily: 'Inter-Regular',
     marginTop: 4,

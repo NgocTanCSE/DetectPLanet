@@ -1,7 +1,7 @@
 {
   "_comment_name": "DO NOT RENAME 'name': it is the AppRegistry component key and MUST match MainActivity.getMainComponentName() in android/app/src/main/java/com/agriscan/ai/MainActivity.kt. Use 'displayName' / res/values/strings.xml (app_name) for the user-visible app name.",
   "name": "AgriScanAI",
-  "displayName": "Dự án Ngọc Tân",
+  "displayName": "DetectPlanet",
   "version": "1.0.0",
   "_comment_metadata": "Non-Expo metadata preserved for reference; runtime config now via react-native-config + gradle.properties",
   "metadata": {

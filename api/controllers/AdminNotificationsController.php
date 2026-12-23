@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Admin: gửi thông báo hàng loạt + lịch sử.
+ * DetectPlanet — Admin: gửi thông báo hàng loạt + lịch sử.
  *
  *   GET    /admin/notifications?page&per_page
  *   POST   /admin/notifications/preview     {target, target_value} → số người nhận
@@ -88,44 +88,80 @@ class AdminNotificationsController {
 
     private function preview($pdo) {
         $body = adminBody();
-        [$sql, $params] = $this->recipientQuery($pdo, $body);
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        sendJson(['recipients' => (int) $stmt->fetchColumn()]);
-    }
-
-    private function broadcast($pdo) {
-        $body = adminBody();
-        adminRequireFields($body, ['title', 'body']);
-
-        $title = mb_substr(trim((string) $body['title']), 0, 255);
-        $message = (string) $body['body'];
-        $type = (string) ($body['type'] ?? 'info');
-        adminRequireEnum($type, ['info', 'warning', 'success', 'error', 'alert'], 'type');
-        $target = (string) ($body['target'] ?? 'all');
-        adminRequireEnum($target, ['all', 'province', 'crop', 'user'], 'target');
-        $targetValue = trim((string) ($body['target_value'] ?? ''));
-
-        if ($target !== 'all' && $targetValue === '') {
-            sendJson(['error' => 'invalid', 'message' => 'Chọn đối tượng nhận thông báo.', 'field' => 'target_value'], 400);
-        }
-
+        [$target, $targetValue] = $this->validateTargetInput($body);
         [$sql, $params] = $this->recipientQuery($pdo, [
             'target' => $target,
             'target_value' => $targetValue,
         ]);
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        $recipients = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        // recipientQuery() trả về danh sách user id, không phải COUNT(*) —
+        // fetchColumn() sẽ trả id của user đầu tiên thay vì số người nhận.
+        $recipients = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        sendJson(['recipients' => count($recipients)]);
+    }
 
-        if (!$recipients) {
-            sendJson(['error' => 'no_recipients', 'message' => 'Không có người dùng nào khớp đối tượng đã chọn.'], 400);
+    /**
+     * Validate target/target_value dùng chung cho preview & broadcast.
+     * @return array{0:string,1:string}
+     */
+    private function validateTargetInput(array $body) {
+        $target = (string) ($body['target'] ?? 'all');
+        adminRequireEnum($target, ['all', 'province', 'crop', 'user'], 'target');
+        $targetValue = trim((string) ($body['target_value'] ?? ''));
+        if (mb_strlen($targetValue) > 120) {
+            sendJson(['error' => 'invalid', 'message' => 'Đối tượng nhận quá dài.', 'field' => 'target_value'], 400);
         }
+        if ($target !== 'all' && $targetValue === '') {
+            sendJson(['error' => 'invalid', 'message' => 'Chọn đối tượng nhận thông báo.', 'field' => 'target_value'], 400);
+        }
+        if ($target === 'user' && (!ctype_digit($targetValue) || (int) $targetValue <= 0)) {
+            sendJson(['error' => 'invalid', 'message' => 'target_value phải là user id hợp lệ.', 'field' => 'target_value'], 400);
+        }
+        return [$target, $targetValue];
+    }
+
+    private function broadcast($pdo) {
+        $body = adminBody();
+        adminRequireFields($body, ['title', 'body']);
+
+        $titleRaw = trim((string) $body['title']);
+        if ($titleRaw === '' || mb_strlen($titleRaw) > 255) {
+            sendJson(['error' => 'invalid', 'message' => 'Tiêu đề phải từ 1 đến 255 ký tự.', 'field' => 'title'], 400);
+        }
+        $message = (string) $body['body'];
+        if (trim($message) === '' || mb_strlen($message) > 5000) {
+            sendJson(['error' => 'invalid', 'message' => 'Nội dung thông báo phải từ 1 đến 5000 ký tự.', 'field' => 'body'], 400);
+        }
+        $title = $titleRaw;
+        $type = (string) ($body['type'] ?? 'info');
+        adminRequireEnum($type, ['info', 'warning', 'success', 'error', 'alert'], 'type');
+        [$target, $targetValue] = $this->validateTargetInput($body);
+
+        // Validate target phụ (crop slug) trước khi mở transaction.
+        [$sql, $params] = $this->recipientQuery($pdo, [
+            'target' => $target,
+            'target_value' => $targetValue,
+        ]);
 
         $broadcastId = 'bc_' . substr(adminNewId(), 0, 14);
+        $driver = '';
+        try { $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME); } catch (Throwable $e) { $driver = ''; }
 
-        $pdo->beginTransaction();
+        $recipients = [];
         try {
+            $pdo->beginTransaction();
+            // Đọc recipients TRONG cùng transaction; khoá share để user không bị xoá giữa chừng.
+            $recipientSql = $sql . ($driver === 'pgsql' ? ' FOR SHARE' : '');
+            $stmt = $pdo->prepare($recipientSql);
+            $stmt->execute($params);
+            $recipients = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+
+            if (!$recipients) {
+                $pdo->rollBack();
+                sendJson(['error' => 'no_recipients', 'message' => 'Không có người dùng nào khớp đối tượng đã chọn.'], 400);
+            }
+
             $pdo->prepare(
                 "INSERT INTO notification_broadcasts
                     (id, title, body, type, target, target_value, recipients)
@@ -137,24 +173,26 @@ class AdminNotificationsController {
                  VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)
                  ON CONFLICT DO NOTHING"
             );
-            $i = 0;
-            foreach ($recipients as $uid) {
-                $noteId = 'ntf_' . substr(sha1($broadcastId . '|' . $uid), 0, 24);
-                $insert->execute([
-                    $noteId,
-                    $uid,
-                    $title,
-                    $message,
-                    $type,
-                    json_encode(['broadcast_id' => $broadcastId], JSON_UNESCAPED_UNICODE),
-                    $broadcastId,
-                ]);
-                $i++;
+            $payload = json_encode(['broadcast_id' => $broadcastId], JSON_UNESCAPED_UNICODE);
+            foreach (array_chunk($recipients, 500) as $chunk) {
+                foreach ($chunk as $uid) {
+                    $noteId = 'ntf_' . substr(sha1($broadcastId . '|' . $uid), 0, 24);
+                    $insert->execute([
+                        $noteId,
+                        $uid,
+                        $title,
+                        $message,
+                        $type,
+                        $payload,
+                        $broadcastId,
+                    ]);
+                }
             }
             $pdo->commit();
         } catch (Throwable $e) {
-            $pdo->rollBack();
-            sendJson(['error' => 'server', 'message' => 'Không gửi được thông báo: ' . $e->getMessage()], 500);
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.broadcast] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không gửi được thông báo. Vui lòng thử lại.'], 500);
         }
 
         adminAudit($pdo, 'admin.broadcast.create', 'notification_broadcasts', $broadcastId, null, [
@@ -226,21 +264,22 @@ class AdminNotificationsController {
     }
 
     private function destroy($pdo, $id) {
-        $stmt = $pdo->prepare("SELECT * FROM notification_broadcasts WHERE id = ?");
-        $stmt->execute([$id]);
-        $b = $stmt->fetch();
-        if (!$b) {
-            sendJson(['error' => 'not found', 'message' => 'Không tìm thấy lần gửi thông báo.'], 404);
-        }
-
-        $pdo->beginTransaction();
         try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("SELECT * FROM notification_broadcasts WHERE id = ? FOR UPDATE");
+            $stmt->execute([$id]);
+            $b = $stmt->fetch();
+            if (!$b) {
+                $pdo->rollBack();
+                sendJson(['error' => 'not found', 'message' => 'Không tìm thấy lần gửi thông báo.'], 404);
+            }
             $pdo->prepare("DELETE FROM notifications WHERE broadcast_id = ?")->execute([$id]);
             $pdo->prepare("DELETE FROM notification_broadcasts WHERE id = ?")->execute([$id]);
             $pdo->commit();
         } catch (Throwable $e) {
-            $pdo->rollBack();
-            sendJson(['error' => 'server', 'message' => 'Không xóa được: ' . $e->getMessage()], 500);
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[admin.broadcast.delete] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xóa được thông báo. Vui lòng thử lại.'], 500);
         }
 
         adminAudit($pdo, 'admin.broadcast.delete', 'notification_broadcasts', $id, $b, null);
@@ -257,6 +296,9 @@ class AdminNotificationsController {
         $target = (string) ($body['target'] ?? 'all');
         adminRequireEnum($target, ['all', 'province', 'crop', 'user'], 'target');
         $value = trim((string) ($body['target_value'] ?? ''));
+        if (mb_strlen($value) > 120) {
+            sendJson(['error' => 'invalid', 'message' => 'Đối tượng nhận quá dài.', 'field' => 'target_value'], 400);
+        }
 
         $base = "SELECT u.id FROM users u WHERE u.deleted_at IS NULL AND u.status = 'active'";
 

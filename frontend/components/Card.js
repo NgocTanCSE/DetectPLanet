@@ -4,17 +4,17 @@
  */
 
 /**
- * AgriScan AI — Card component
+ * DetectPlanet — Card component
  *
  * Bề mặt trắng, viền duy nhất, không đổ bóng (tuân thủ thiết kế "flat, border-only").
  * Màu trắng trên nền đen, viền xám nhẹ.
  *
  * Card có `onPress` sẽ nhún nhẹ khi chạm (spring scale) để phản hồi thao tác.
  */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, TouchableOpacity, Animated, StyleSheet, Platform } from 'react-native';
 import { colors, radius, spacing, interactive } from '../utils/theme';
-import { spring, nativeDriver } from '../utils/motion';
+import { spring, nativeDriver, usePersistentAnimatedValue, useReduceMotionState } from '../utils/motion';
 
 const isWeb = Platform.OS === 'web';
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
@@ -34,13 +34,33 @@ export const Card = ({
   ...rest
 }) => {
   const [hovered, setHovered] = useState(false);
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = usePersistentAnimatedValue(1);
+  const animRef = useRef(null);
+  const { reduceMotion, ready } = useReduceMotionState();
+
+  useEffect(() => () => {
+    animRef.current?.stop?.();
+    animRef.current = null;
+  }, []);
 
   const handleMouseEnter = isWeb ? () => setHovered(true) : undefined;
   const handleMouseLeave = isWeb ? () => setHovered(false) : undefined;
 
-  const animateScale = (toValue) =>
-    Animated.spring(scale, { toValue, useNativeDriver: nativeDriver, ...spring }).start();
+  const animateScale = (toValue) => {
+    if (!ready || reduceMotion) {
+      animRef.current?.stop?.();
+      scale.setValue(1);
+      return;
+    }
+    animRef.current?.stop?.();
+    const anim = Animated.spring(scale, {
+      toValue,
+      useNativeDriver: nativeDriver,
+      ...spring,
+    });
+    animRef.current = anim;
+    anim.start();
+  };
 
   const containerStyle = [
     styles.container,
@@ -63,6 +83,8 @@ export const Card = ({
 
   return (
     <AnimatedTouchable
+      accessible={true}
+      accessibilityRole="button"
       onPress={onPress}
       activeOpacity={activeOpacity}
       onPressIn={() => animateScale(0.975)}

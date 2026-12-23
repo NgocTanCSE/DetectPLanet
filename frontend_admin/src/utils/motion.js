@@ -4,12 +4,12 @@
  */
 
 /**
- * Animation utilities cho AgriScan Admin.
+ * Animation utilities cho DetectPlanet Admin.
  *
  * Cung cấp token thời gian/easing và hook useReduceMotion() để tôn trọng
  * cài đặt "giảm chuyển động" (AccessibilityInfo) của người dùng.
  */
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { AccessibilityInfo, Platform, Easing } from 'react-native';
 
 /** Các hằng số thời gian và easing dùng cho animation. */
@@ -52,9 +52,4 @@ export function useReduceMotion() {
   }, []);
 
   return reduced;
-}
-
-/** Stagger delay cho danh sách item (tối đa maxItems). */
-export function staggerDelay(index, base = 30, maxItems = 8) {
-  return Math.min(index, maxItems) * base;
 }

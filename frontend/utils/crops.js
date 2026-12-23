@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Supported crops for the pre-scan picker.
+ * DetectPlanet — Supported crops for the pre-scan picker.
  *
  * The vision model available on the current Workers plan misidentifies the
  * plant species often enough that the user must confirm it before /analyze.

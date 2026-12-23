@@ -1,4 +1,4 @@
-# Kế hoạch: AgriScan Admin (`frontend_admin`) — **React Native CLI (APK Android riêng)**
+# Kế hoạch: DetectPlanet Admin (`frontend_admin`) — **React Native CLI (APK Android riêng)**
 
 > Trạng thái: **đã triển khai (23/10/2026)** — backend + 12 màn hình RN CLI hoạt động với dữ liệu thật.
 > Ngày lập: 23/10/2026
@@ -260,7 +260,7 @@ Tất cả nằm dưới `/admin/*`, dùng chung kiểm tra `X-Admin-Token` (tá
    }
    ```
 2. Gọi Cloudflare Workers AI (`cfAiRun($AI['chat_model'])`) với system prompt:
-   > "Bạn là chuyên gia phân tích dữ liệu nông nghiệp của AgriScan. Chỉ dùng số liệu được cung cấp, không bịa. Viết tiếng Việt, giọng điệu điềm tĩnh, cụ thể. Trả về **JSON thuần** đúng schema: `{summary, highlights[], actions[]}`."
+   > "Bạn là chuyên gia phân tích dữ liệu nông nghiệp của DetectPlanet. Chỉ dùng số liệu được cung cấp, không bịa. Viết tiếng Việt, giọng điệu điềm tĩnh, cụ thể. Trả về **JSON thuần** đúng schema: `{summary, highlights[], actions[]}`."
 3. Parse bằng `parseLLMJson()` có sẵn; nếu fail → trả 502 + nút "Thử lại".
 4. Người dùng bấm **Lưu báo cáo** → ghi vào `admin_reports` (kèm metrics gốc để đối chiếu).
 

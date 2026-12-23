@@ -4,7 +4,7 @@
  */
 
 /**
- * AgriScan AI — Bottom Navigation Bar
+ * DetectPlanet — Bottom Navigation Bar
  *
  * Icon + text navigation strip at the bottom of the screen with the four
  * primary destinations of the app:
@@ -33,8 +33,9 @@ import {
   Platform,
   useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, typography, z, interactive, radius } from '../../utils/theme';
-import { spring, nativeDriver } from '../../utils/motion';
+import { spring, nativeDriver, usePersistentAnimatedValue, useReduceMotionState } from '../../utils/motion';
 import Icon from '../../icons';
 
 export const TABS = [
@@ -48,7 +49,6 @@ export const TABS = [
 // inset handled in the nav style itself).
 export const BOTTOM_NAV_HEIGHT = 64;
 
-const isIos = Platform.OS === 'ios';
 const isWeb = Platform.OS === 'web';
 
 // Desktop breakpoint: >= 768px keeps the same 4 tabs inline.
@@ -58,29 +58,57 @@ const ACTIVE_SCALE = 1.1;
 const PRESSED_SCALE = 0.9;
 
 const NavItem = ({ tab, active, onPress, hovered, onHoverChange }) => {
-  const scale = useRef(new Animated.Value(active ? ACTIVE_SCALE : 1)).current;
-  const dot = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const { reduceMotion, ready } = useReduceMotionState();
+  const scale = usePersistentAnimatedValue(active ? ACTIVE_SCALE : 1);
+  const dot = usePersistentAnimatedValue(active ? 1 : 0);
+  const scaleAnimRef = useRef(null);
+  const dotAnimRef = useRef(null);
 
-  const springTo = (value) =>
-    Animated.spring(scale, {
+  useEffect(() => () => {
+    scaleAnimRef.current?.stop?.();
+    dotAnimRef.current?.stop?.();
+    scaleAnimRef.current = null;
+    dotAnimRef.current = null;
+  }, []);
+
+  const springTo = (value) => {
+    scaleAnimRef.current?.stop?.();
+    if (!ready || reduceMotion) {
+      scale.setValue(value);
+      return;
+    }
+    const anim = Animated.spring(scale, {
       toValue: value,
       useNativeDriver: nativeDriver,
       ...spring,
-    }).start();
+    });
+    scaleAnimRef.current = anim;
+    anim.start();
+  };
 
   // Icon pop when the tab becomes active.
   useEffect(() => {
     springTo(active ? ACTIVE_SCALE : 1);
-  }, [active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, reduceMotion, ready]);
 
   // Dot grows in / out with the active state.
   useEffect(() => {
-    Animated.timing(dot, {
+    dotAnimRef.current?.stop?.();
+    if (!ready) return undefined;
+    if (reduceMotion) {
+      dot.setValue(active ? 1 : 0);
+      return undefined;
+    }
+    const anim = Animated.timing(dot, {
       toValue: active ? 1 : 0,
       duration: 180,
       useNativeDriver: nativeDriver,
-    }).start();
-  }, [active]);
+    });
+    dotAnimRef.current = anim;
+    anim.start();
+    return () => anim.stop();
+  }, [active, reduceMotion, ready, dot]);
 
   const iconColor = active ? colors.primary : colors.muted;
   const textColor = active ? colors.primary : colors.muted;
@@ -126,6 +154,8 @@ const NavItem = ({ tab, active, onPress, hovered, onHoverChange }) => {
 
 const BottomNav = ({ activeTab = 'home', onTabPress = () => {} }) => {
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const bottomInset = insets?.bottom || 0;
   const isDesktop = width >= DESKTOP_BREAKPOINT;
   const [hoveredTab, setHoveredTab] = useState(null);
 
@@ -142,7 +172,7 @@ const BottomNav = ({ activeTab = 'home', onTabPress = () => {} }) => {
       style={[
         styles.nav,
         isDesktop && styles.navDesktop,
-        isIos && { paddingBottom: 0 },
+        { paddingBottom: bottomInset },
       ]}>
       <View style={[styles.row, { height: BOTTOM_NAV_HEIGHT }]}>
         {TABS.map((tab) => (
@@ -203,7 +233,7 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   navDesktop: {
-    height: 64,
+    paddingHorizontal: 24,
   },
 });
 

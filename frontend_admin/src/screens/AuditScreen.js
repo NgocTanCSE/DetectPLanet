@@ -3,11 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { api } from '../api/client';
-import { useApi, useDebounced } from '../hooks/useApi';
-import { useToast } from '../components/Toast';
+import React, { memo, useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useApi, useRefresh } from '../hooks/useApi';
 import Icon from '../icons';
 import { colors, font, radius } from '../theme';
 import {
@@ -16,15 +14,13 @@ import {
   Card,
   Divider,
   ErrorBox,
-  Input,
+  InlineLoading,
   KeyValue,
+  ListScreen,
   Loading,
   ModalSheet,
   Pagination,
   Row,
-  Screen,
-  SearchBar,
-  Select,
   Tabs,
 } from '../components/UI';
 import {
@@ -56,34 +52,55 @@ const ACTION_TABS = [
   { key: 'admin.report.reject', label: 'Từ chối báo cáo' },
   { key: 'admin.ingest.approve', label: 'Duyệt tin chính thức' },
   { key: 'admin.ingest.reject', label: 'Từ chối tin chính thức' },
-  { key: 'admin.ingest.fetch', label: 'Nhập từ URL' },
+  { key: 'admin.ingest.fetch', label: 'Nhập từ đường dẫn' },
   { key: 'admin.ingest.manual', label: 'Nhập tay tin chính thức' },
-  { key: 'admin.broadcast.create', label: 'Gửi broadcast' },
+  { key: 'admin.broadcast.create', label: 'Gửi thông báo hàng loạt' },
   { key: 'admin.report.ai_create', label: 'Tạo báo cáo AI' },
   { key: 'admin.report.ai_save', label: 'Lưu báo cáo AI' },
 ];
 
 const TABLE_TABS = [
   { key: 'all', label: 'Tất cả bảng' },
-  { key: 'users', label: 'users' },
-  { key: 'scans', label: 'scans' },
-  { key: 'guides', label: 'guides' },
-  { key: 'guide_sections', label: 'guide_sections' },
-  { key: 'crop_disease_alerts', label: 'crop_disease_alerts' },
-  { key: 'disease_reports', label: 'disease_reports' },
-  { key: 'official_ingest', label: 'official_ingest' },
-  { key: 'notifications', label: 'notifications' },
-  { key: 'admin_reports', label: 'admin_reports' },
-  { key: 'notification_broadcasts', label: 'notification_broadcasts' },
+  { key: 'users', label: 'Người dùng' },
+  { key: 'scans', label: 'Lượt quét' },
+  { key: 'guides', label: 'Cẩm nang' },
+  { key: 'guide_sections', label: 'Mục cẩm nang' },
+  { key: 'crop_disease_alerts', label: 'Cảnh báo dịch bệnh' },
+  { key: 'disease_reports', label: 'Báo cáo cộng đồng' },
+  { key: 'official_ingest', label: 'Tin chính thức' },
+  { key: 'notifications', label: 'Thông báo' },
+  { key: 'admin_reports', label: 'Báo cáo AI' },
+  { key: 'notification_broadcasts', label: 'Lần gửi thông báo' },
 ];
 
+// Nhóm hành động hay dùng hiển thị dạng tab; các hành động còn lại chọn trong “Khác…”.
+const PRIMARY_ACTION_KEYS = [
+  'all',
+  'admin.user.update',
+  'admin.user.suspend',
+  'admin.user.delete',
+  'admin.scan.delete',
+  'admin.guide.update',
+  'admin.alert.update',
+  'admin.broadcast.create',
+  'admin.report.ai_save',
+];
+const PRIMARY_ACTION_TABS = PRIMARY_ACTION_KEYS.map((key) =>
+  ACTION_TABS.find((t) => t.key === key),
+);
+const actionLabelOf = (key) => ACTION_TABS.find((t) => t.key === key)?.label || key;
+const tableLabelOf = (key) => TABLE_TABS.find((t) => t.key === key)?.label || key;
+
 export default function AuditScreen() {
-  const toast = useToast();
   const [action, setAction] = useState('all');
   const [table, setTable] = useState('all');
   const [page, setPage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const [detail, setDetail] = useState(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+  }, [action, table]);
 
   const { data, loading, error, reload } = useApi('/admin/audit', {
     action: action === 'all' ? undefined : action,
@@ -92,95 +109,169 @@ export default function AuditScreen() {
     per_page: 30,
   });
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    await reload(true);
-    setRefreshing(false);
-  }, [reload]);
-
+  const { refreshing, onRefresh } = useRefresh(reload);
   const items = data?.items || [];
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={refresh}>
-      <Tabs tabs={ACTION_TABS} value={action} onChange={setAction} />
+  const actionTabs = PRIMARY_ACTION_TABS.some((t) => t.key === action)
+    ? PRIMARY_ACTION_TABS
+    : [...PRIMARY_ACTION_TABS, { key: action, label: actionLabelOf(action) }];
+
+  const keyExtractor = useCallback((item) => String(item.id), []);
+  const renderItem = useCallback(({ item }) => <AuditRow item={item} onOpen={setDetail} />, []);
+
+  const header = (
+    <View style={{ gap: 10 }}>
+      <Tabs tabs={actionTabs} value={action} onChange={setAction} />
+      <Button
+        title="Chọn hành động khác…"
+        size="sm"
+        variant="soft"
+        icon="filter"
+        onPress={() => setMoreOpen(true)}
+        style={{ alignSelf: 'flex-start' }}
+      />
       <Tabs tabs={TABLE_TABS} value={table} onChange={setTable} />
-
       {!!error && <ErrorBox error={error} onRetry={() => reload()} />}
-      {loading && !data ? <Loading rows={4} label="Đang tải lịch sử thao tác…" /> : null}
+      {loading && !!data ? <InlineLoading /> : null}
+    </View>
+  );
 
-      <View style={{ gap: 10 }}>
-        {items.map((item) => (
-          <Card key={item.id} style={styles.card}>
+  const empty =
+    loading && !data ? (
+      <Loading rows={4} label="Đang tải lịch sử thao tác…" />
+    ) : !!data && items.length === 0 ? (
+      <Card>
+        <View style={styles.empty}>
+          <Icon name="schedule" size={24} color={colors.muted} />
+          <Text style={styles.emptyTitle}>Không có hoạt động</Text>
+          <Text style={styles.emptyText}>Không khớp với bộ lọc hiện tại.</Text>
+        </View>
+      </Card>
+    ) : null;
+
+  const footer = data ? (
+    <Pagination
+      page={data.page}
+      perPage={data.per_page}
+      total={data.total}
+      onPage={(next) => setPage(next)}
+    />
+  ) : null;
+
+  return (
+    <>
+      <ListScreen
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        header={header}
+        footer={footer}
+        empty={empty}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+      />
+
+      <ModalSheet
+        visible={moreOpen}
+        title="Chọn hành động"
+        subtitle="Lọc lịch sử thao tác theo hành động"
+        onClose={() => setMoreOpen(false)}
+        maxHeight="80%"
+      >
+        {ACTION_TABS.map((tab) => {
+          const active = tab.key === action;
+          return (
             <Pressable
-              onPress={() => setDetail(item)}
-              style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
+              key={tab.key}
+              onPress={() => {
+                setAction(tab.key);
+                setMoreOpen(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={tab.label}
+              accessibilityState={{ selected: active }}
+              style={[styles.option, active && { backgroundColor: colors.primarySoft }]}
             >
-              <View style={styles.iconBox}>
-                <Icon name="schedule" size={17} color={colors.info} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Row gap={6}>
-                  <Text style={styles.action} numberOfLines={1}>
-                    {item.action}
-                  </Text>
-                  <Badge label={item.targetTable} tone="blue" />
-                </Row>
-                <Row gap={8} style={{ marginTop: 2 }}>
-                  <Text style={styles.target} numberOfLines={1}>
-                    #{item.targetId || '—'}
-                  </Text>
-                  <Text style={styles.time} numberOfLines={1}>
-                    {timeAgo(item.createdAt)}
-                  </Text>
-                </Row>
-              </View>
+              <Text style={[styles.optionText, active && { color: colors.primaryDark, fontFamily: font.semibold }]}>
+                {tab.label}
+              </Text>
+              {active ? <Icon name="check" size={16} color={colors.primaryDark} /> : null}
             </Pressable>
-            <Pressable onPress={() => setDetail(item)} hitSlop={8} style={styles.chevron}>
-              <Icon name="chevron_right" size={16} color={colors.muted} />
-            </Pressable>
-          </Card>
-        ))}
-      </View>
+          );
+        })}
+      </ModalSheet>
 
-      {items.length === 0 && !loading && (
-        <Card>
-          <View style={styles.empty}>
-            <Icon name="schedule" size={24} color={colors.muted} />
-            <Text style={styles.emptyTitle}>Không có hoạt động</Text>
-            <Text style={styles.emptyText}>Không khớp với bộ lọc hiện tại.</Text>
-          </View>
-        </Card>
-      )}
-
-      {!!data && (
-        <Pagination
-          page={data.page}
-          perPage={data.per_page}
-          total={data.total}
-          onPage={(next) => setPage(next)}
+      {!!detail && (
+        <AuditDetail
+          item={detail}
+          onClose={() => setDetail(null)}
         />
       )}
-
-      {!!detail && <AuditDetail item={detail} onClose={() => setDetail(null)} />}
-    </Screen>
+    </>
   );
 }
 
+const AuditRow = memo(function AuditRow({ item, onOpen }) {
+  const actionLabel = actionLabelOf(item.action);
+  const tableLabel = tableLabelOf(item.targetTable);
+  return (
+    <Card style={styles.card}>
+      <Pressable
+        onPress={() => onOpen(item)}
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết ${actionLabel} trên ${tableLabel}`}
+        style={({ pressed }) => [styles.cardMain, pressed && { opacity: 0.75 }]}
+      >
+        <View style={styles.iconBox}>
+          <Icon name="schedule" size={17} color={colors.info} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={6}>
+            <Text style={styles.action} numberOfLines={1}>
+              {actionLabel}
+            </Text>
+            <Badge label={tableLabel} tone="blue" />
+          </Row>
+          <Row gap={8} style={{ marginTop: 2 }}>
+            <Text style={styles.target} numberOfLines={1}>
+              #{item.targetId || '—'}
+            </Text>
+            <Text style={styles.time} numberOfLines={1}>
+              {timeAgo(item.createdAt)}
+            </Text>
+          </Row>
+        </View>
+      </Pressable>
+      <Pressable
+        onPress={() => onOpen(item)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Xem chi tiết hoạt động"
+        style={styles.chevron}
+      >
+        <Icon name="chevron_right" size={16} color={colors.muted} />
+      </Pressable>
+    </Card>
+  );
+});
+
 function AuditDetail({ item, onClose }) {
+  const actionLabel = actionLabelOf(item.action);
+  const tableLabel = tableLabelOf(item.targetTable);
   return (
     <ModalSheet
       visible
       title="Chi tiết hoạt động"
-      subtitle={`${item.action} · ${item.targetTable} #${item.targetId || '—'}`}
+      subtitle={`${actionLabel} · ${tableLabel} #${item.targetId || '—'}`}
       onClose={onClose}
       maxHeight="85%"
       footer={<Button title="Đóng" variant="secondary" onPress={onClose} />}
     >
       <KeyValue
         rows={[
-          { label: 'Hành động', value: item.action },
-          { label: 'Bảng đích', value: item.targetTable },
-          { label: 'ID đối tượng', value: String(item.targetId || '—'), mono: true },
+          { label: 'Hành động', value: `${actionLabel} (${item.action})` },
+          { label: 'Bảng dữ liệu', value: `${tableLabel} (${item.targetTable})` },
+          { label: 'Mã đối tượng', value: String(item.targetId || '—'), mono: true },
           { label: 'Người thực hiện', value: item.userId ? `#${item.userId}` : 'Hệ thống (admin)' },
           { label: 'Thời điểm', value: fmtDateTime(item.createdAt) },
         ]}
@@ -204,6 +295,15 @@ function AuditDetail({ item, onClose }) {
 }
 
 const styles = StyleSheet.create({
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.md,
+  },
+  optionText: { fontFamily: font.regular, fontSize: 13.5, color: colors.text },
   card: { padding: 0, overflow: 'hidden' },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, paddingRight: 36 },
   iconBox: {
@@ -217,7 +317,7 @@ const styles = StyleSheet.create({
   action: { flexShrink: 1, fontFamily: font.medium, fontSize: 11.5, color: colors.text },
   target: { fontFamily: 'monospace', fontSize: 10, color: colors.textSecondary },
   time: { flex: 1, fontFamily: font.regular, fontSize: 9.5, color: colors.muted },
-  chevron: { position: 'absolute', right: 10, top: 12, padding: 4 },
+  chevron: { position: 'absolute', right: 6, top: 8, padding: 8 },
   empty: { alignItems: 'center', paddingVertical: 28, gap: 6 },
   emptyTitle: { fontFamily: font.semibold, fontSize: 13, color: colors.text },
   emptyText: { fontFamily: font.regular, fontSize: 11, color: colors.muted },

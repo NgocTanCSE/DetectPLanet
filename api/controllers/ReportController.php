@@ -5,7 +5,7 @@
  */
 
 /**
- * AgriScan AI — Báo cáo cộng đồng (GĐ4).
+ * DetectPlanet — Báo cáo cộng đồng (GĐ4).
  *
  *   POST /reports                — gửi báo cáo dịch (tối đa 3/ngày/user)
  *   GET  /reports?province=&days= — danh sách báo cáo gần đây (ẩn danh)
@@ -55,7 +55,7 @@ class ReportController {
 
     private function create($uid) {
         global $pdo;
-        $body = json_decode(file_get_contents('php://input'), true) ?: [];
+        $body = readJsonBody();
 
         $label = trim((string) ($body['disease_label'] ?? ''));
         if (mb_strlen($label) < 3 || mb_strlen($label) > 120) {
@@ -65,19 +65,8 @@ class ReportController {
             ], 400);
         }
 
-        // Giới hạn 3 báo cáo/ngày/user — chống spam.
-        $stmt = $pdo->prepare(
-            "SELECT count(*) FROM disease_reports
-              WHERE user_id = ? AND created_at >= CURRENT_DATE"
-        );
-        $stmt->execute([$uid]);
-        if ((int) $stmt->fetchColumn() >= self::DAILY_LIMIT) {
-            sendJson([
-                'error'   => 'rate limited',
-                'message' => 'Bạn đã gửi 3 báo cáo hôm nay. Vui lòng thử lại ngày mai.',
-            ], 429);
-        }
-
+        // Giới hạn 3 báo cáo/ngày/user áp dụng atomic bằng transaction +
+        // pg_advisory_xact_lock ngay trước khi INSERT (bên dưới).
         // Cây trồng: nhận crop_id hoặc slug, không hợp lệ thì 'other'.
         $cropId = isset($body['crop_id']) ? (int) $body['crop_id'] : 0;
         $cropSlug = trim((string) ($body['crop'] ?? ''));
@@ -121,12 +110,23 @@ class ReportController {
                 'message' => 'Vui lòng chọn tỉnh/thành trước khi báo dịch.',
             ], 400);
         }
+        if (mb_strlen($province) > 64) {
+            sendJson(['error' => 'invalid province', 'message' => 'Tỉnh/thành quá dài.'], 400);
+        }
 
-        $ward = mb_substr(trim((string) ($body['ward'] ?? '')), 0, 120);
-        $note = mb_substr(trim((string) ($body['note'] ?? '')), 0, 1000);
+        $wardRaw = trim((string) ($body['ward'] ?? ''));
+        if (mb_strlen($wardRaw) > 120) {
+            sendJson(['error' => 'invalid ward', 'message' => 'Xã/phường tối đa 120 ký tự.'], 400);
+        }
+        $noteRaw = trim((string) ($body['note'] ?? ''));
+        if (mb_strlen($noteRaw) > 1000) {
+            sendJson(['error' => 'invalid note', 'message' => 'Ghi chú tối đa 1000 ký tự.'], 400);
+        }
+        $ward = $wardRaw;
+        $note = $noteRaw;
         $imageUrl = trim((string) ($body['image_url'] ?? ''));
-        if ($imageUrl !== '' && !isSafeImageUrl($imageUrl)) {
-            $imageUrl = '';
+        if ($imageUrl !== '' && (mb_strlen($imageUrl) > 500 || !isSafeImageUrl($imageUrl))) {
+            sendJson(['error' => 'invalid image_url', 'message' => 'URL ảnh không hợp lệ hoặc quá dài.'], 400);
         }
 
         $lat = isset($body['lat']) && is_numeric($body['lat']) ? (float) $body['lat'] : null;
@@ -135,25 +135,55 @@ class ReportController {
         if ($lon !== null && ($lon < -180 || $lon > 180)) $lon = null;
 
         $id = 'rep_' . bin2hex(random_bytes(8));
+        $driver = '';
+        try { $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME); } catch (Throwable $e) { $driver = ''; }
 
-        $pdo->prepare(
-            "INSERT INTO disease_reports
-               (id, user_id, crop_id, crop_slug, disease_label, province, ward,
-                note, image_url, lat, lon, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
-        )->execute([
-            $id,
-            $uid,
-            (int) $crop['id'],
-            $crop['slug'],
-            $label,
-            $province,
-            $ward,
-            $note,
-            mb_substr($imageUrl, 0, 500),
-            $lat,
-            $lon,
-        ]);
+        try {
+            $pdo->beginTransaction();
+            if ($driver === 'pgsql') {
+                $pdo->prepare("SELECT pg_advisory_xact_lock(hashtext(?))")
+                    ->execute(['disease_reports:' . $uid]);
+            }
+            $stmt = $pdo->prepare(
+                "SELECT count(*) FROM disease_reports
+                  WHERE user_id = ? AND created_at >= CURRENT_DATE"
+            );
+            $stmt->execute([$uid]);
+            if ((int) $stmt->fetchColumn() >= self::DAILY_LIMIT) {
+                $pdo->commit();
+                sendJson([
+                    'error' => 'rate limited',
+                    'message' => 'Bạn đã gửi 3 báo cáo hôm nay. Vui lòng thử lại ngày mai.',
+                ], 429);
+            }
+
+            $pdo->prepare(
+                "INSERT INTO disease_reports
+                   (id, user_id, crop_id, crop_slug, disease_label, province, ward,
+                    note, image_url, lat, lon, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
+            )->execute([
+                $id,
+                $uid,
+                (int) $crop['id'],
+                $crop['slug'],
+                $label,
+                $province,
+                $ward,
+                $note,
+                mb_substr($imageUrl, 0, 500),
+                $lat,
+                $lon,
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[reports] create failed: ' . $e->getMessage());
+            sendJson([
+                'error'   => 'server',
+                'message' => 'Không gửi được báo cáo. Vui lòng thử lại sau.',
+            ], 500);
+        }
 
         sendJson([
             'ok'           => true,
@@ -229,64 +259,88 @@ class ReportController {
      */
     private function deleteOwn($uid, $reportId) {
         global $pdo;
-        $stmt = $pdo->prepare("SELECT user_id FROM disease_reports WHERE id = ? LIMIT 1");
-        $stmt->execute([$reportId]);
-        $owner = $stmt->fetchColumn();
-        if ($owner === false) {
-            sendJson(['error' => 'not found'], 404);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("SELECT user_id FROM disease_reports WHERE id = ? LIMIT 1 FOR UPDATE");
+            $stmt->execute([$reportId]);
+            $owner = $stmt->fetchColumn();
+            if ($owner === false) {
+                $pdo->rollBack();
+                sendJson(['error' => 'not found'], 404);
+            }
+            if ((int) $owner !== (int) $uid) {
+                $pdo->rollBack();
+                sendJson([
+                    'error'   => 'forbidden',
+                    'message' => 'Bạn chỉ xoá được báo cáo của mình.',
+                ], 403);
+            }
+            $pdo->prepare("DELETE FROM disease_reports WHERE id = ?")->execute([$reportId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[reports.delete] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xoá được báo cáo. Vui lòng thử lại.'], 500);
         }
-        if ((int) $owner !== (int) $uid) {
-            sendJson([
-                'error'   => 'forbidden',
-                'message' => 'Bạn chỉ xoá được báo cáo của mình.',
-            ], 403);
-        }
-        $pdo->prepare("DELETE FROM disease_reports WHERE id = ?")->execute([$reportId]);
         sendJson(['ok' => true]);
     }
 
     private function confirm($uid, $reportId) {
         global $pdo;
 
-        $stmt = $pdo->prepare("SELECT id, user_id, status FROM disease_reports WHERE id = ? LIMIT 1");
-        $stmt->execute([$reportId]);
-        $report = $stmt->fetch();
-        if (!$report) {
-            sendJson(['error' => 'not found', 'message' => 'Không có báo cáo này.'], 404);
-        }
-        if ((int) $report['user_id'] === (int) $uid) {
-            sendJson([
-                'error'   => 'own report',
-                'message' => 'Bạn không thể tự xác nhận báo cáo của mình.',
-            ], 400);
-        }
-        if ($report['status'] === 'rejected') {
-            sendJson(['error' => 'rejected report'], 400);
-        }
+        $votes = 0;
+        $status = 'pending';
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("SELECT id, user_id, status FROM disease_reports WHERE id = ? LIMIT 1 FOR UPDATE");
+            $stmt->execute([$reportId]);
+            $report = $stmt->fetch();
+            if (!$report) {
+                $pdo->rollBack();
+                sendJson(['error' => 'not found', 'message' => 'Không có báo cáo này.'], 404);
+            }
+            if ((int) $report['user_id'] === (int) $uid) {
+                $pdo->rollBack();
+                sendJson([
+                    'error'   => 'own report',
+                    'message' => 'Bạn không thể tự xác nhận báo cáo của mình.',
+                ], 400);
+            }
+            if ($report['status'] === 'rejected') {
+                $pdo->rollBack();
+                sendJson(['error' => 'rejected report'], 400);
+            }
 
-        $pdo->prepare(
-            "INSERT INTO disease_report_votes (report_id, user_id)
-             VALUES (?, ?) ON CONFLICT DO NOTHING"
-        )->execute([$reportId, $uid]);
-
-        $stmt = $pdo->prepare("SELECT count(*) FROM disease_report_votes WHERE report_id = ?");
-        $stmt->execute([$reportId]);
-        $votes = (int) $stmt->fetchColumn();
-
-        // Đủ 2 người khác xác nhận → đánh dấu đã kiểm chứng.
-        if ($votes >= self::VERIFY_VOTES && $report['status'] === 'pending') {
             $pdo->prepare(
-                "UPDATE disease_reports SET status = 'verified' WHERE id = ? AND status = 'pending'"
-            )->execute([$reportId]);
-        }
+                "INSERT INTO disease_report_votes (report_id, user_id)
+                 VALUES (?, ?) ON CONFLICT DO NOTHING"
+            )->execute([$reportId, $uid]);
 
-        $stmt = $pdo->prepare("SELECT status FROM disease_reports WHERE id = ?");
-        $stmt->execute([$reportId]);
+            $stmt = $pdo->prepare("SELECT count(*) FROM disease_report_votes WHERE report_id = ?");
+            $stmt->execute([$reportId]);
+            $votes = (int) $stmt->fetchColumn();
+
+            // Đủ 2 người khác xác nhận → đánh dấu đã kiểm chứng.
+            if ($votes >= self::VERIFY_VOTES && $report['status'] === 'pending') {
+                $pdo->prepare(
+                    "UPDATE disease_reports SET status = 'verified' WHERE id = ? AND status = 'pending'"
+                )->execute([$reportId]);
+            }
+
+            $stmt = $pdo->prepare("SELECT status FROM disease_reports WHERE id = ?");
+            $stmt->execute([$reportId]);
+            $status = (string) $stmt->fetchColumn();
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[reports.confirm] ' . $e->getMessage());
+            sendJson(['error' => 'server', 'message' => 'Không xác nhận được báo cáo. Vui lòng thử lại.'], 500);
+        }
 
         sendJson([
             'ok'     => true,
             'votes'  => $votes,
-            'status' => $stmt->fetchColumn(),
+            'status' => $status,
         ]);
     }
 }

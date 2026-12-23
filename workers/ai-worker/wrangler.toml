@@ -1,22 +1,40 @@
 # Copyright 2026 Lê Ngọc Tân
 # SPDX-License-Identifier: Apache-2.0
 
-# wrangler.toml — Cloudflare Workers configuration for AgriScan AI
+# wrangler.toml — Cloudflare Workers configuration for DetectPlanet
+#
+# Không hardcode account_id trong repo. Chọn một trong hai cách:
+#   export CLOUDFLARE_ACCOUNT_ID=<account-id>
+#   export CLOUDFLARE_API_TOKEN=<token>        # hoặc `npx wrangler login`
+#
+# Secrets (bắt buộc cho production/staging — worker fail-closed nếu thiếu):
+#   npx wrangler secret put AI_SHARED_SECRET --env production
+#   npx wrangler secret put AI_SHARED_SECRET --env staging
+#   # PHP gửi cùng giá trị qua AI_BEARER (hoặc CLOUDFLARE_API_TOKEN nếu dùng
+#   # chung token; khuyến nghị đặt AI_BEARER riêng khi AI_ENDPOINT trỏ worker).
+#
 # Deploy:
 #   cd workers/ai-worker
 #   npm install
 #   npx wrangler deploy --env production
+#
+# Dev local: copy .dev.vars.example -> .dev.vars (đã gitignore) rồi `npm run dev`.
 
 name = "agriscan-ai"
 main = "src/index.js"
 compatibility_date = "2025-01-15"
-account_id = "5c8db92ca1adcb0f726c4fe451ab8e5b"
 
 [vars]
-VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
-CHAT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8"
+# Đồng bộ với backend (docker-compose.yml / .env.example).
+VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
+CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 PREDICT_MAX_TOKENS = 2048
 CHAT_MAX_TOKENS = 1024
+# Auth fail-closed: đặt AI_SHARED_SECRET bằng `wrangler secret put`.
+# Chỉ dev local mới đặt ALLOW_INSECURE_AUTH="true" (không dùng ở production).
+ALLOW_INSECURE_AUTH = "false"
+# Rỗng = tắt imageUri; nếu cần bật, liệt kê hostname https công khai, cách nhau dấu phẩy.
+IMAGE_URI_ALLOWLIST = ""
 
 [ai]
 binding = "AI"
@@ -28,10 +46,12 @@ main = "src/index.js"
 compatibility_date = "2025-01-15"
 
 [env.staging.vars]
-VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
-CHAT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8"
+VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
+CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 PREDICT_MAX_TOKENS = 2048
 CHAT_MAX_TOKENS = 1024
+ALLOW_INSECURE_AUTH = "false"
+IMAGE_URI_ALLOWLIST = ""
 
 [env.staging.ai]
 binding = "AI"
@@ -43,10 +63,12 @@ main = "src/index.js"
 compatibility_date = "2025-01-15"
 
 [env.production.vars]
-VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
-CHAT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8"
+VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
+CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 PREDICT_MAX_TOKENS = 2048
 CHAT_MAX_TOKENS = 1024
+ALLOW_INSECURE_AUTH = "false"
+IMAGE_URI_ALLOWLIST = ""
 
 [env.production.ai]
 binding = "AI"

@@ -4,35 +4,26 @@
  */
 
 /**
- * ScanScreen — AgriScan AI Realtime Diagnostic Scan
+ * ScanScreen — DetectPlanet Realtime Diagnostic Scan
  *
  * Clean, farmer-focused diagnostic interface. Eliminates sci-fi cyber
  * decorations and tech jargon with professional agricultural status.
  * Text-only status indicators, numbered pipeline steps, no corner brackets.
  */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   Image,
   ScrollView,
-  TouchableOpacity,
   StyleSheet,
-  Share,
 } from 'react-native';
-import { colors, typography, spacing, shadowFlat, radius } from '../utils/theme';
+import { colors, typography, spacing } from '../utils/theme';
 import ProgressCircle from '../components/layout/ProgressCircle';
 import { emptyScanSession } from '../utils/dto';
-import { fetchScanSession, analyzeImage } from '../services/api';
-import { Card, Badge, Button, SectionHeader, EmptyState, ScreenHeader } from '../components';
-
-// Diagnostic pipeline steps — text + number, no sci-fi brackets
-const PIPELINE_STEPS = [
-  { id: 'capture', label: 'Chụp ảnh mẫu' },
-  { id: 'analyze', label: 'Phân tích AI' },
-  { id: 'detect', label: 'Phát hiện bệnh' },
-  { id: 'suggest', label: 'Gợi ý xử lý' },
-];
+import { fetchScanSession, analyzeImage, isApiError } from '../services/api';
+import { Card, Button, EmptyState, ScreenHeader } from '../components';
+import { FadeInView } from '../components/motion';
 
 const ScanScreen = ({ navigation, route }) => {
   const passedImageUri = navigation?.params?.imageUri || route?.params?.imageUri || '';
@@ -40,15 +31,31 @@ const ScanScreen = ({ navigation, route }) => {
   const passedCrop = navigation?.params?.crop || route?.params?.crop || '';
   const passedCropLabel = navigation?.params?.cropLabel || route?.params?.cropLabel || '';
 
-  const [progress, setProgress] = useState(15);
-  const [percentText, setPercentText] = useState('15%');
+  const [progress, setProgress] = useState(8);
   const [session, setSession] = useState(emptyScanSession());
   const [analysisDone, setAnalysisDone] = useState(false);
+  const [displayDone, setDisplayDone] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const controllerRef = useRef(null);
 
-  // Call AI diagnosis API
+  useEffect(() => () => {
+    if (controllerRef.current) controllerRef.current.abort();
+  }, []);
+
+  // Call AI diagnosis API (có AbortController để huỷ khi unmount / người dùng huỷ)
   useEffect(() => {
     let isMounted = true;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setSession(emptyScanSession());
+    setAnalysisDone(false);
+    setDisplayDone(false);
+    setErrorMsg('');
+    setProgress(8);
+
+    const isAborted = () => !isMounted || controller.signal.aborted;
+
     const runAnalysis = async () => {
       try {
         if (passedImageUri || passedBase64) {
@@ -57,74 +64,116 @@ const ScanScreen = ({ navigation, route }) => {
             passedBase64,
             passedCrop,
             passedCropLabel,
+            { signal: controller.signal },
           );
-          if (!isMounted) return;
-          if (res && res.id) {
+          if (isAborted()) return;
+          if (res && res.id && !isApiError(res)) {
             setSession(res);
             setAnalysisDone(true);
-          } else if (res && res.error) {
-            setErrorMsg(res.message || res.error || 'Dịch vụ phân tích không thể xử lý ảnh.');
+          } else if (isApiError(res)) {
+            const type = res.type;
+            if (type === 'aborted') return; // người dùng huỷ → không báo lỗi mạng
+            setErrorMsg(
+              type === 'timeout'
+                ? 'Máy chủ phân tích phản hồi quá lâu. Vui lòng thử lại.'
+                : (res.message || res.error || 'Không thể kết nối tới máy chủ phân tích.')
+            );
           } else {
             setErrorMsg('Không thể kết nối tới máy chủ phân tích.');
           }
         } else {
-          const s = await fetchScanSession();
-          if (isMounted) {
+          const s = await fetchScanSession({ signal: controller.signal });
+          if (isAborted()) return;
+          if (isApiError(s)) {
+            if (s.type === 'aborted') return;
+            setErrorMsg('Không thể tải phiên phân tích. Vui lòng thử lại.');
+          } else {
             setSession(s);
             setAnalysisDone(true);
           }
         }
       } catch (err) {
-        if (isMounted) setErrorMsg('Lỗi kết nối máy chủ phân tích.');
+        if (isAborted() || err?.name === 'AbortError') return;
+        setErrorMsg('Lỗi kết nối máy chủ phân tích.');
       }
     };
     runAnalysis();
-    return () => { isMounted = false; };
-  }, [passedImageUri, passedBase64, passedCrop, passedCropLabel]);
+    return () => {
+      isMounted = false;
+      controller.abort();
+      if (controllerRef.current === controller) controllerRef.current = null;
+    };
+  }, [passedImageUri, passedBase64, passedCrop, passedCropLabel, reloadKey]);
 
-  // Smooth realistic progression — chỉ chạy khi có kết quả phân tích
+  // Progress while waiting for API: tăng dần tới ~90%, không đứng im.
   useEffect(() => {
-    if (!analysisDone) return;
+    if (analysisDone || errorMsg) return undefined;
+    const timer = setInterval(() => {
+      setProgress((p) => {
+        if (p >= 90) return 90;
+        const step = Math.max(1, Math.round((90 - p) * 0.08));
+        return Math.min(90, p + step);
+      });
+    }, 300);
+    return () => clearInterval(timer);
+  }, [analysisDone, errorMsg]);
+
+  // Khi API xong: hoàn tất nhanh 90% → 100%, sau đó mới báo "Đã hoàn tất".
+  useEffect(() => {
+    if (!analysisDone) return undefined;
     const timer = setInterval(() => {
       setProgress((p) => {
         if (p >= 100) {
           clearInterval(timer);
+          setDisplayDone(true);
           return 100;
         }
-        return Math.min(100, p + 8);
+        return Math.min(100, p + 10);
       });
-    }, 150);
+    }, 60);
     return () => clearInterval(timer);
   }, [analysisDone]);
 
-  // Sync percent text from progress value
-  useEffect(() => {
-    setPercentText(progress + '%');
-  }, [progress]);
-
-  const onBack = () => navigation?.navigate?.('camera');
-  const onCancel = () => navigation?.navigate?.('camera');
-  const onContinue = () => {
-    navigation?.navigate?.('result', { scanId: session.id });
-  };
-  const shareLeaf = async () => {
-    try {
-      await Share.share({
-        message: 'Mẫu lá đang được phân tích bởi AgriScan AI',
-        url: session.image || 'https://agriscan.ai',
-      });
-    } catch {
-      /* no-op */
+  const abortCurrent = () => {
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+      controllerRef.current = null;
     }
   };
+  const leaveToCamera = () => {
+    abortCurrent();
+    navigation?.navigate?.('camera');
+  };
+  const onBack = leaveToCamera;
+  const onCancel = leaveToCamera;
+  const onRetry = () => {
+    abortCurrent();
+    setProgress(8);
+    setDisplayDone(false);
+    setErrorMsg('');
+    setReloadKey((k) => k + 1);
+  };
+  const onContinue = () => {
+    if (!session.id) return;
+    navigation?.navigate?.('result', { scanId: session.id });
+  };
+
+  const pending = !displayDone && !errorMsg;
+  const statusText = errorMsg
+    ? 'Phân tích chưa hoàn tất'
+    : displayDone
+      ? 'Đã hoàn tất phân tích'
+      : 'Đang đối chiếu dữ liệu';
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScreenHeader
-        title="Đang phân tích"
-        subtitle={analysisDone ? 'Đã hoàn tất' : 'AI đang đối chiếu dữ liệu'}
-        onBack={onBack}
-      />
+      <FadeInView translateY={6} duration={200}>
+        <ScreenHeader
+          title="Đang phân tích"
+          subtitle={errorMsg ? 'Cần thử lại' : displayDone ? 'Đã hoàn tất' : 'AI đang đối chiếu dữ liệu'}
+          onBack={onBack}
+        />
+      </FadeInView>
 
       <ScrollView
         contentContainerStyle={{
@@ -134,11 +183,16 @@ const ScanScreen = ({ navigation, route }) => {
           gap: spacing['space-md'],
         }}>
         {/* Status header — text only, no eco icon */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <View style={styles.statusPill}>
-            <View style={[styles.statusDot, { backgroundColor: colors.primary }]} />
-            <Text style={[typography.body.sm, { color: colors.primary, fontWeight: '600' }]}>
-              {analysisDone ? 'Đã hoàn tất phân tích' : 'Đang đối chiếu dữ liệu'}
+            <View style={[styles.statusDot, {
+              backgroundColor: errorMsg ? colors['status-danger'] : colors.primary,
+            }]} />
+            <Text style={[typography.body.sm, {
+              color: errorMsg ? colors['status-danger'] : colors.primary,
+              fontWeight: '600',
+            }]}>
+              {statusText}
             </Text>
           </View>
           {/* Model label — green dot + text, no eco icon */}
@@ -150,19 +204,24 @@ const ScanScreen = ({ navigation, route }) => {
           </View>
         </View>
 
-        {/* Error message banner — text only, no error icon */}
+        {/* Error message banner */}
         {errorMsg ? (
+          <FadeInView>
           <Card style={styles.errorBanner}>
             <Text style={[typography.body.md, { color: colors['on-danger-bg'], fontWeight: '700' }]}>
               Thông báo phân tích
             </Text>
             <Text style={[typography.body.sm, { color: colors['on-surface'] }]}>{errorMsg}</Text>
-            <TouchableOpacity onPress={onBack} style={styles.errorBtn}>
-              <Text style={[typography.body.sm, { color: colors['on-primary'], fontWeight: '600' }]}>
+            <View style={styles.errorActions}>
+              <Button variant="primary" onPress={onRetry} style={styles.errorBtn} accessibilityLabel="Thử phân tích lại">
+                Thử lại
+              </Button>
+              <Button variant="outline" onPress={onCancel} style={styles.errorBtn} accessibilityLabel="Chụp lại ảnh khác">
                 Chụp lại ảnh khác
-              </Text>
-            </TouchableOpacity>
+              </Button>
+            </View>
           </Card>
+          </FadeInView>
         ) : null}
 
         {/* Clean viewport — no corner brackets */}
@@ -188,7 +247,7 @@ const ScanScreen = ({ navigation, route }) => {
                 backgroundColor: colors['primary-subtle'],
               }]}>
                 <Text style={[typography.label.sm, {
-                  fontSize: 10,
+                  fontSize: 11,
                   color: colors['on-primary'],
                   backgroundColor: c,
                   paddingHorizontal: 5,
@@ -205,102 +264,117 @@ const ScanScreen = ({ navigation, route }) => {
           {/* Detection tag — green dot + text */}
           <View style={styles.detectTag}>
             <View style={[styles.statusDot, { backgroundColor: colors.primary }]} />
-            <Text style={[typography.body.sm, { color: colors['on-surface'], fontWeight: '600' }]}>
-              {session.disease ? `${session.disease} (${session.confidence}%)` : 'Đang trích xuất triệu chứng trên lá...'}
+            <Text style={[typography.body.sm, { color: colors['on-surface'], fontWeight: '600', flex: 1 }]} numberOfLines={2}>
+              {session.disease
+                ? `${session.disease} (${session.confidence}%)`
+                : errorMsg
+                  ? 'Chưa có kết quả phân tích'
+                  : 'Đang trích xuất triệu chứng trên lá...'}
             </Text>
           </View>
         </View>
 
         {/* Progress Card — flat, no shadow */}
-        <Card style={styles.progressCard}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={[typography.label.sm, { color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5 }]}>
-              Tiến trình chẩn đoán
-            </Text>
-            <Text style={[typography.headline.md, { color: colors['on-surface'], marginTop: 2 }]}>
-              {analysisDone ? 'Đã tìm thấy kết quả' : 'Đang xử lý mẫu vật...'}
-            </Text>
-            <Text style={[typography.body.sm, { color: colors.muted, marginTop: 4 }]}>
-              Hệ thống đang so khớp hình thái đốm lá với kho dữ liệu bệnh học
-            </Text>
-          </View>
-          <ProgressCircle progress={progress} size={70} strokeWidth={6}>
-            <Text style={[typography.label.lg, { color: colors.primary, fontWeight: '700' }]}>
-              {percentText}
-            </Text>
-          </ProgressCircle>
-        </Card>
+        {!errorMsg ? (
+          <FadeInView key={displayDone ? 'done' : 'pending'} translateY={6} duration={200}>
+          <Card style={styles.progressCard}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={[typography.label.sm, { color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5 }]}>
+                Tiến trình chẩn đoán
+              </Text>
+              <Text style={[typography.headline.md, { color: colors['on-surface'], marginTop: 2 }]}>
+                {displayDone ? 'Đã tìm thấy kết quả' : 'Đang xử lý mẫu...'}
+              </Text>
+              <Text style={[typography.body.sm, { color: colors.muted, marginTop: 4 }]}>
+                {displayDone
+                  ? 'Kết quả chẩn đoán đã sẵn sàng.'
+                  : 'Hệ thống đang so khớp đốm lá với dữ liệu bệnh cây trồng.'}
+              </Text>
+            </View>
+            <ProgressCircle progress={progress} size={70} strokeWidth={6}>
+              <Text style={[typography.label.lg, { color: colors.primary, fontWeight: '700' }]}>
+                {progress}%
+              </Text>
+            </ProgressCircle>
+          </Card>
+          </FadeInView>
+        ) : null}
 
         {/* Diagnostic pipeline — numbered dots instead of icons */}
-        <Card style={styles.stepper}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '600' }]}>
-              Quy trình xử lý mẫu
-            </Text>
-            <Text style={[typography.body.sm, { color: colors.primary, fontWeight: '700' }]}>
-              {session.pipeline && session.pipeline.length > 0
-                ? `${session.pipeline.filter((s) => s.active).length} / ${session.pipeline.length} bước`
-                : 'Đang chuẩn bị'}
-            </Text>
-          </View>
-          <View style={{ gap: 12 }}>
-            {session.pipeline.length === 0 ? (
-              <EmptyState message="Đang khởi tạo quy trình..." />
-            ) : (
-              session.pipeline.map((step, idx) => (
-                <View key={step.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-                  <View style={[
-                    styles.stepNumber,
-                    { backgroundColor: step.active ? colors['primary-subtle'] : colors['surface-container-low'] },
-                  ]}>
-                    <Text style={[typography.body.sm, {
-                      color: step.active ? colors.primary : colors.muted,
-                      fontWeight: '700',
-                    }]}>
-                      {idx + 1}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={[typography.body.md, {
-                        color: step.active ? colors['on-surface'] : colors.muted,
-                        fontWeight: step.active ? '600' : '400',
-                      }]} numberOfLines={1}>
-                        {step.title}
-                      </Text>
-                      <Text style={[typography.body.sm, { color: step.active ? colors.primary : colors.muted }]}>
-                        {step.status}
+        {!errorMsg ? (
+          <Card style={styles.stepper}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={[typography.body.md, { color: colors['on-surface'], fontWeight: '600' }]}>
+                Quy trình xử lý mẫu
+              </Text>
+              <Text style={[typography.body.sm, { color: colors.primary, fontWeight: '700' }]}>
+                {session.pipeline && session.pipeline.length > 0
+                  ? `${session.pipeline.filter((s) => s.active).length} / ${session.pipeline.length} bước`
+                  : 'Đang chuẩn bị'}
+              </Text>
+            </View>
+            <View style={{ gap: 12 }}>
+              {session.pipeline.length === 0 ? (
+                <EmptyState message="Đang khởi tạo quy trình..." />
+              ) : (
+                session.pipeline.map((step, idx) => (
+                  <View key={step.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+                    <View style={[
+                      styles.stepNumber,
+                      { backgroundColor: step.active ? colors['primary-subtle'] : colors['surface-container-low'] },
+                    ]}>
+                      <Text style={[typography.body.sm, {
+                        color: step.active ? colors.primary : colors.muted,
+                        fontWeight: '700',
+                      }]}>
+                        {idx + 1}
                       </Text>
                     </View>
-                    <Text style={[typography.body.sm, { color: step.active ? colors['on-surface-variant'] : colors.muted }]} numberOfLines={1}>
-                      {step.desc}
-                    </Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={[typography.body.md, {
+                          color: step.active ? colors['on-surface'] : colors.muted,
+                          fontWeight: step.active ? '600' : '400',
+                          flex: 1,
+                        }]} numberOfLines={1}>
+                          {step.title}
+                        </Text>
+                        <Text style={[typography.body.sm, { color: step.active ? colors.primary : colors.muted }]}>
+                          {step.status}
+                        </Text>
+                      </View>
+                      <Text style={[typography.body.sm, { color: step.active ? colors['on-surface-variant'] : colors.muted }]} numberOfLines={1}>
+                        {step.desc}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              ))
-            )}
-          </View>
-        </Card>
-
-        {/* Telemetry footer — text only, no check_circle icon */}
-        <View style={styles.telemetryFooter}>
-          <Text style={[typography.body.sm, { color: colors.muted }]}>
-            Chẩn đoán tức thì — Thời gian phản hồi ước tính ~1.5 giây
-          </Text>
-        </View>
+                ))
+              )}
+            </View>
+          </Card>
+        ) : null}
 
         {/* Action button — tiếp tục khi xong, hủy khi đang xử lý */}
-        <View style={{ alignItems: 'center', marginTop: 4 }}>
-          {analysisDone ? (
+        <FadeInView key={displayDone ? 'continue' : errorMsg ? 'err' : 'cancel'} style={{ alignItems: 'center', marginTop: 4 }}>
+          {displayDone ? (
             <Button variant="primary" onPress={onContinue} style={styles.continueBtn} accessibilityLabel="Tiếp tục xem kết quả">
               Tiếp tục xem kết quả
             </Button>
-          ) : (
+          ) : errorMsg ? null : (
             <Button variant="outline" onPress={onCancel} style={styles.cancelBtn} accessibilityLabel="Hủy bỏ phân tích">
               Hủy bỏ phân tích
             </Button>
           )}
-        </View>
+        </FadeInView>
+
+        {/* Footer */}
+        {!errorMsg && (
+          <View style={styles.telemetryFooter}>
+            <Text style={[typography.body.sm, { color: colors.muted, textAlign: 'center' }]}>
+              {pending ? 'Thời gian phân tích tùy thuộc chất lượng ảnh và kết nối mạng.' : 'Bạn có thể hỏi thêm AI về kết quả sau khi xem xong.'}
+            </Text>
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -331,13 +405,13 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: colors['error-container'],
   },
-  errorBtn: {
+  errorActions: {
+    flexDirection: 'row',
+    gap: 8,
     marginTop: 4,
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    backgroundColor: colors.primary,
-    borderRadius: 8,
-    alignSelf: 'flex-start',
+  },
+  errorBtn: {
+    flex: 1,
   },
   viewport: {
     position: 'relative',

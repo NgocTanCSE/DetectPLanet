@@ -6,7 +6,7 @@
  */
 
 /**
- * AgriScan AI — Job runner (CLI).
+ * DetectPlanet — Job runner (CLI).
  *
  *   php jobs/run.php loop             # scheduler: chạy các job đã đến giờ (1 lượt)
  *   php jobs/run.php weather-risk     # chạy ngay một job
@@ -20,6 +20,9 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
+
+// Lịch theo giờ Việt Nam cho mốc weekday/ngày (có thể override qua APP_TIMEZONE).
+date_default_timezone_set(getenv('APP_TIMEZONE') ?: 'Asia/Ho_Chi_Minh');
 
 require_once __DIR__ . '/../services/database.php';
 require_once __DIR__ . '/../services/schema.php';
@@ -39,15 +42,20 @@ $force = in_array('--force', $argvList, true);
 $registry = jobRegistry();
 
 /**
- * Nạp file job và chạy.
+ * Nạp file job và chạy dưới lock/trạng thái running của jobRunSafely.
+ * Việc require file nằm trong closure để lỗi cú pháp/thiếu file cũng được ghi
+ * nhận vào job_runs thay vì làm chết cả scheduler.
  */
 function runRegisteredJob($pdo, $name, array $meta) {
-    require_once $meta['file'];
-    $fn = $meta['function'];
-    if (!function_exists($fn)) {
-        return ['job' => $name, 'status' => 'error', 'message' => "Thiếu hàm $fn"];
-    }
-    return jobRunSafely($pdo, $name, $fn);
+    return jobRunSafely($pdo, $name, function ($pdo) use ($name, $meta) {
+        require_once $meta['file'];
+        $fn = $meta['function'];
+        if (!function_exists($fn)) {
+            return ['status' => 'error', 'message' => "Thiếu hàm $fn"];
+        }
+        $result = $fn($pdo);
+        return is_array($result) ? $result : ['status' => 'ok', 'message' => ''];
+    }, ['timeout' => $meta['timeout'] ?? null]);
 }
 
 function printResult(array $result, $json = true) {
@@ -73,10 +81,12 @@ if ($cmd === 'help') {
 if ($cmd === 'loop') {
     foreach ($registry as $name => $meta) {
         // Job có lịch cố định (vd báo cáo tuần chỉ chạy thứ Hai).
+        // Vẫn cho phép chạy bù nếu lần gần nhất lỗi trong cùng ngày (jobIsDue
+        // sẽ trả true sau 30 phút với trạng thái error).
         if (isset($meta['weekday']) && (int) date('N') !== (int) $meta['weekday']) {
             continue;
         }
-        if (!jobIsDue($pdo, $name, (int) $meta['interval'])) {
+        if (!$force && !jobIsDue($pdo, $name, (int) $meta['interval'])) {
             continue;
         }
         $result = runRegisteredJob($pdo, $name, $meta);
